@@ -10,7 +10,7 @@ import { fonts, useTheme } from "@/theme";
 import { Avatar, Button, ErrorText, LoadError, T, Toggle, useScrollPadding } from "@/ui";
 import { t } from "@/i18n";
 
-const STANCE_LABELS: Record<Stance, string> = { for: t("For", "Pour"), against: t("Against", "Contre"), unsure: t("Not sure", "Hésitation") };
+const STANCE_LABELS: Record<Stance, string> = { for: t("For", "Pour"), against: t("Against", "Contre"), unsure: t("Not sure", "J'hésite") };
 
 function StanceSpread({ spread }: { spread: Record<Stance, number> }) {
   const theme = useTheme();

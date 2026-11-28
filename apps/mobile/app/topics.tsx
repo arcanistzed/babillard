@@ -65,7 +65,7 @@ export default function YourTopics() {
 
   const answersSomething = mine.data.joined.some((topic) => topic.kind === "question");
   const sections = [
-    { key: "joined", title: t("Topics you joined", "Sujets que vous avez choisis"), data: mine.data.joined },
+    { key: "joined", title: t("Topics you joined", "Sujets que vous avez rejoints"), data: mine.data.joined },
     ...(mine.data.passed.length ? [{ key: "passed", title: t("Topics you passed", "Sujets que vous avez passés"), data: mine.data.passed }] : []),
   ];
 
@@ -84,14 +84,14 @@ export default function YourTopics() {
               {t("Your answers are never shown as yours. You can change or clear them.", "Vos réponses ne sont jamais présentées comme les vôtres. Vous pouvez les changer ou les effacer.")}
             </T>
           ) : null}
-          {section.key === "joined" && section.data.length === 0 ? <T muted>{t("You haven't joined a topic yet. Swipe right on one in Topics.", "Vous n'avez encore choisi aucun sujet. Glissez vers la droite sur un sujet dans Sujets.")}</T> : null}
+          {section.key === "joined" && section.data.length === 0 ? <T muted>{t("You haven't joined a topic yet. Swipe right on one in Topics.", "Vous n'avez encore rejoint aucun sujet. Glissez vers la droite sur un sujet dans Sujets.")}</T> : null}
         </View>
       )}
       renderItem={({ item, section }) => (
         <View style={[styles.row, { borderBottomColor: theme.line }]}>
           <T variant="bodyBold">{item.title}</T>
           {section.key === "passed" ? (
-            <Button label={t("Join this topic", "Choisir ce sujet")} kind="secondary" disabled={busy} onPress={() => join.mutate(item)} />
+            <Button label={t("Join this topic", "Rejoindre ce sujet")} kind="secondary" disabled={busy} onPress={() => join.mutate(item)} />
           ) : (
             <>
               <T muted>
@@ -133,5 +133,5 @@ const styles = StyleSheet.create({
   body: { gap: 4 },
   header: { gap: 6, paddingTop: 12, paddingBottom: 4 },
   row: { gap: 8, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
-  leave: { alignSelf: "flex-start", paddingHorizontal: 0, minHeight: 44 },
+  leave: { alignSelf: "flex-start", paddingHorizontal: 0, minHeight: 48 },
 });
