@@ -2,6 +2,13 @@ import { languageTag, t } from "./i18n";
 
 export const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://10.0.2.2:8787";
 
+let CLIENT_HEADERS: Record<string, string> = {};
+
+/** Lets the server count active people by app version and platform. Nothing that identifies the phone. Set once at startup. */
+export function setClientInfo(appVersion: string, platform: string): void {
+  CLIENT_HEADERS = { "x-app-version": appVersion, "x-platform": platform };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -31,6 +38,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...(sessionToken ? { authorization: `Bearer ${sessionToken}` } : {}),
         "accept-language": languageTag,
+        ...CLIENT_HEADERS,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -57,7 +65,7 @@ export async function uploadAvatar(uri: string): Promise<void> {
   const file = await (await fetch(uri)).blob();
   const response = await fetch(`${BASE_URL}/me/avatar`, {
     method: "PUT",
-    headers: { "content-type": "application/octet-stream", ...(sessionToken ? { authorization: `Bearer ${sessionToken}` } : {}) },
+    headers: { "content-type": "application/octet-stream", ...(sessionToken ? { authorization: `Bearer ${sessionToken}` } : {}), ...CLIENT_HEADERS },
     body: file,
   });
   if (!response.ok) throw new ApiError(response.status, "upload_failed");

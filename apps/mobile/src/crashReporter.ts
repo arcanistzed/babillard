@@ -1,11 +1,23 @@
 import Constants from "expo-constants";
+import * as Device from "expo-device";
+import * as Updates from "expo-updates";
 import { Platform } from "react-native";
 import { BASE_URL } from "./api";
 
 const MAX_REPORTS_PER_RUN = 5;
 let sent = 0;
+let route = "";
 
-/** Sends no identity. A crash loop stops after a few reports. Failure to report is ignored, since the app is already failing. */
+/** The current screen's route pattern, such as "chat/[id]". Never the IDs in it. */
+export function setCrashRoute(pattern: string): void {
+  route = pattern.slice(0, 120);
+}
+
+/**
+ * Sends no identity: just the error, the app and update it came from, and the phone's model and Android version,
+ * so a bad over-the-air update or one phone's quirk stands out. A crash loop stops after a few reports.
+ * Failure to report is ignored, since the app is already failing.
+ */
 export function reportCrash(error: unknown, fatal: boolean): void {
   if (sent >= MAX_REPORTS_PER_RUN) return;
   sent += 1;
@@ -19,6 +31,11 @@ export function reportCrash(error: unknown, fatal: boolean): void {
       fatal,
       platform: Platform.OS,
       appVersion: Constants.expoConfig?.version ?? "",
+      osVersion: String(Platform.Version).slice(0, 40),
+      deviceModel: (Device.modelName ?? "").slice(0, 80),
+      route,
+      updateId: (Updates.isEmbeddedLaunch ? "" : (Updates.updateId ?? "")).slice(0, 64),
+      runtimeVersion: (Updates.runtimeVersion ?? "").slice(0, 40),
     }),
   }).catch(() => undefined);
 }
