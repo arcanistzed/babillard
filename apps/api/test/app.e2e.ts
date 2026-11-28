@@ -1477,7 +1477,7 @@ describe("meetups", () => {
     const a = await person("new-york", { displayName: "Hidden Name" });
     const b = await person("new-york");
     const conversationId = await match(a, b, "sleep-science");
-    const meetup = await a.post(`/meetups?conversationId=${conversationId}`, proposal({ venueNote: "<script>alert(1)</script>, Room; 2" }));
+    const meetup = await a.post(`/meetups?conversationId=${conversationId}`, proposal({ venueNote: "<script>alert(1)</script>, Room; 2\r\nX-EVIL:1\u0007" }));
 
     const page = await (await fetch(meetup.shareUrl)).text();
     expect(page).not.toContain("<script>alert(1)");
@@ -1488,7 +1488,9 @@ describe("meetups", () => {
     expect(ics.headers.get("content-type")).toContain("text/calendar");
     const text = await ics.text();
     expect(text).toContain("BEGIN:VEVENT");
-    expect(text).toContain("Room\; 2");
+    // The note is one line by the time it's saved, and the calendar file escapes what's left.
+    expect(text).toContain("Room\\; 2 X-EVIL:1\r\n");
+    expect(text).not.toMatch(/^X-EVIL/m);
     expect((await fetch(`${BASE}/m/not-a-real-token`)).status).toBe(404);
   });
 
