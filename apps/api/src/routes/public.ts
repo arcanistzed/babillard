@@ -232,11 +232,22 @@ publicRoutes.get("/.well-known/assetlinks.json", (c) =>
 );
 
 // Served from R2 because EAS removes its own copy of a build after about two weeks, and invite links need to keep working.
+// The same URL serves each new release, so caches must check back every time; the ETag makes that check cheap.
 publicRoutes.get("/download/android", async (c) => {
-  const apk = await c.env.AVATARS.get(ANDROID_APK_KEY);
+  // Only If-None-Match: R2 also honours If-Match and the date headers, which would wrongly turn into a 304 here.
+  const ifNoneMatch = c.req.header("if-none-match");
+  const apk = await c.env.AVATARS.get(ANDROID_APK_KEY, ifNoneMatch ? { onlyIf: new Headers({ "if-none-match": ifNoneMatch }) } : undefined);
   if (!apk) return c.notFound();
+  const headers = { etag: apk.httpEtag, "cache-control": "no-cache" };
+  // R2 leaves out the body when the ETag still matches.
+  if (!("body" in apk)) return new Response(null, { status: 304, headers });
   return new Response(apk.body, {
-    headers: { "content-type": "application/vnd.android.package-archive", "content-disposition": 'attachment; filename="babillard.apk"', "content-length": String(apk.size) },
+    headers: {
+      ...headers,
+      "content-type": "application/vnd.android.package-archive",
+      "content-disposition": 'attachment; filename="babillard.apk"',
+      "content-length": String(apk.size),
+    },
   });
 });
 
