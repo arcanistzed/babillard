@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import { FIELD_GROUPS, GROUP_MIN_SIZE, type FieldGroupId, type Stance, type TopicCard, type TopicSwipeResult } from "@babillard/shared";
+import { FIELD_GROUPS, GROUP_MIN_SIZE, type FieldGroupId, type Stance, type TopicCard, type TopicLink, type TopicSwipeResult } from "@babillard/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { router } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -11,6 +11,7 @@ import { Celebration } from "@/components/Celebration";
 import { DeckControls } from "@/components/DeckControls";
 import { Flyer } from "@/components/Flyer";
 import { SwipeDeck, type SwipeDeckHandle, type SwipeDirection } from "@/components/SwipeDeck";
+import { UndoBar, useSwipeUndo } from "@/components/UndoBar";
 import { inviteToApp, inviteToTopic } from "@/invite";
 import { fonts, useTheme } from "@/theme";
 import { Button, Chip, ChipRow, ErrorText, T } from "@/ui";
@@ -84,6 +85,46 @@ export default function Deck() {
     );
   }
 
+  const restoreTopic = useCallback(
+    (topic: TopicCard) => {
+      swiped.current.delete(topic.id);
+      delete stancesRef.current[topic.id];
+      setStances((current) => {
+        const next = { ...current };
+        delete next[topic.id];
+        return next;
+      });
+      setNudge((current) => (current?.topic.id === topic.id ? null : current));
+      setCards((current) => [topic, ...current.filter((card) => card.id !== topic.id)]);
+      void queryClient.invalidateQueries({ queryKey: ["people"] });
+    },
+    [queryClient],
+  );
+  const undoPath = useCallback((topic: TopicCard) => `/deck/topics/${topic.id}/undo`, []);
+  const swipeUndo = useSwipeUndo({ undoPath, restore: restoreTopic });
+  const { offer: offerUndo, withdraw: withdrawUndo } = swipeUndo;
+
+  // A topic opened from the deck and joined or passed there leaves the deck on the way back.
+  const openedTopic = useRef<string | null>(null);
+  const openTopic = useCallback((topic: TopicCard) => {
+    openedTopic.current = topic.id;
+    router.push(`/t/${topic.id}`);
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      const id = openedTopic.current;
+      openedTopic.current = null;
+      if (!id || !queryClient.getQueryData<TopicLink>(["topicLink", id])?.mine) return;
+      swiped.current.add(id);
+      setCards((current) => {
+        const next = current.filter((card) => card.id !== id);
+        if (next.length <= REFILL_AT) void queryClient.invalidateQueries({ queryKey: ["topics"] });
+        return next;
+      });
+    }, [queryClient]),
+  );
+  const extraActions = useMemo(() => [{ name: "readMore", label: t("Read more", "Lire la suite"), onAction: openTopic }], [openTopic]);
+
   const onSwipe = useCallback(
     (topic: TopicCard, direction: SwipeDirection) => {
       clearTimeout(pendingSwipe.current ?? undefined);
@@ -97,11 +138,14 @@ export default function Deck() {
         return next;
       });
       const stance = direction === "right" && topic.kind === "question" ? (stancesRef.current[topic.id] ?? null) : null;
-      void api
-        .post<TopicSwipeResult>(`/deck/topics/${topic.id}/swipe`, { direction, stance })
+      const saved = api.post<TopicSwipeResult>(`/deck/topics/${topic.id}/swipe`, { direction, stance });
+      const undoKey = offerUndo(topic, direction, saved);
+      void saved
         .then((result) => {
           void queryClient.invalidateQueries({ queryKey: ["people"] });
           if (result.groupConversationId) {
+            // A join that opened a group stays.
+            withdrawUndo(undoKey);
             void queryClient.invalidateQueries({ queryKey: ["inbox"] });
             setOpenedGroup({ id: result.groupConversationId, title: topic.title });
           } else if (direction === "right" && !topic.pending && topic.nearbyCount + 1 < GROUP_MIN_SIZE) {
@@ -110,12 +154,13 @@ export default function Deck() {
         })
         .catch(() => {
           // The topic goes back in the deck, right behind the card now on top.
+          withdrawUndo(undoKey);
           swiped.current.delete(topic.id);
           setCards((current) => (current.some((card) => card.id === topic.id) ? current : [...current.slice(0, 1), topic, ...current.slice(1)]));
           setSwipeFailed(true);
         });
     },
-    [queryClient],
+    [queryClient, offerUndo, withdrawUndo],
   );
 
   const empty = cards.length === 0;
@@ -126,6 +171,15 @@ export default function Deck() {
       <View style={styles.header}>
         {swipeFailed ? (
           <ErrorText>{t("That didn't save. Check your connection.", "Ce choix n'a pas été enregistré. Vérifiez votre connexion.")}</ErrorText>
+        ) : swipeUndo.error ? (
+          <ErrorText>{swipeUndo.error}</ErrorText>
+        ) : swipeUndo.last ? (
+          <UndoBar
+            key={swipeUndo.last.key}
+            message={swipeUndo.last.direction === "right" ? t("Joined", "Sujet rejoint") : t("Passed", "Sujet passé")}
+            onUndo={() => void swipeUndo.undo()}
+            onExpire={swipeUndo.dismiss}
+          />
         ) : nudge ? (
           <Animated.View key={nudge.topic.id} entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={styles.nudge}>
             <View style={styles.nudgeText}>
@@ -206,7 +260,10 @@ export default function Deck() {
             rightLabel={IN_LABEL}
             leftLabel={PASS_LABEL}
             describeCard={(topic) => `${topic.title}. ${topic.blurb}${topic.nearbyCount > 0 ? t(` ${topic.nearbyCount} nearby.`, ` ${topic.nearbyCount} à proximité.`) : ""}`}
-            renderCard={(topic, isTop, pull) => <Flyer isTop={isTop} pull={pull} topic={topic} stance={stances[topic.id] ?? null} onStance={(stance) => chooseStance(topic, stance)} />}
+            renderCard={(topic, isTop, pull) => (
+              <Flyer isTop={isTop} pull={pull} topic={topic} stance={stances[topic.id] ?? null} onStance={(stance) => chooseStance(topic, stance)} onOpen={isTop ? () => openTopic(topic) : undefined} />
+            )}
+            extraActions={extraActions}
           />
         )}
       </View>

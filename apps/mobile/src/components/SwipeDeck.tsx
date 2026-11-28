@@ -22,6 +22,14 @@ interface SwipeDeckProps<T> {
   rightLabel: string;
   leftLabel: string;
   stampInk?: (item: T) => string;
+  /** More screen reader actions on the top card, after the swipes. */
+  extraActions?: CardAction<T>[];
+}
+
+export interface CardAction<T> {
+  name: string;
+  label: string;
+  onAction: (item: T) => void;
 }
 
 const VELOCITY_TRIGGER = 900;
@@ -37,6 +45,7 @@ function DeckCard<T>({
   renderCard,
   describeCard,
   onDone,
+  extraActions = [],
 }: {
   item: T;
   isTop: boolean;
@@ -47,6 +56,7 @@ function DeckCard<T>({
   renderCard: (item: T, isTop: boolean, pull: SharedValue<number>) => ReactNode;
   describeCard: (item: T) => string;
   onDone: (direction: SwipeDirection) => void;
+  extraActions?: CardAction<T>[];
 }) {
   const { width } = useWindowDimensions();
   const threshold = width * 0.28;
@@ -128,10 +138,15 @@ function DeckCard<T>({
             ? [
                 { name: "activate", label: rightLabel },
                 { name: "escape", label: leftLabel },
+                ...extraActions.map(({ name, label }) => ({ name, label })),
               ]
             : undefined
         }
-        onAccessibilityAction={(event) => fling(event.nativeEvent.actionName === "activate" ? "right" : "left")}
+        onAccessibilityAction={(event) => {
+          const extra = extraActions.find((action) => action.name === event.nativeEvent.actionName);
+          if (extra) return extra.onAction(item);
+          fling(event.nativeEvent.actionName === "activate" ? "right" : "left");
+        }}
       >
         {renderCard(item, isTop, pull)}
         <Animated.View pointerEvents="none" style={[styles.stamp, styles.stampRight, rightStamp]}>
@@ -145,7 +160,7 @@ function DeckCard<T>({
   );
 }
 
-function SwipeDeckInner<T>({ items, keyOf, renderCard, describeCard, onSwipe, rightLabel, leftLabel }: SwipeDeckProps<T>, ref: React.ForwardedRef<SwipeDeckHandle>) {
+function SwipeDeckInner<T>({ items, keyOf, renderCard, describeCard, onSwipe, rightLabel, leftLabel, extraActions }: SwipeDeckProps<T>, ref: React.ForwardedRef<SwipeDeckHandle>) {
   const progress = useSharedValue(0);
   const topFling = useRef<((direction: SwipeDirection) => void) | null>(null);
   const register = useCallback((fn: ((direction: SwipeDirection) => void) | null) => {
@@ -170,6 +185,7 @@ function SwipeDeckInner<T>({ items, keyOf, renderCard, describeCard, onSwipe, ri
           leftLabel={leftLabel}
           renderCard={renderCard}
           describeCard={describeCard}
+          extraActions={extraActions}
           onDone={(direction) => {
             void Haptics.impactAsync(direction === "right" ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
             progress.value = 0;

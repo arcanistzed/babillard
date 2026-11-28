@@ -4,6 +4,8 @@ import Animated, { Extrapolation, FadeIn, interpolate, useAnimatedStyle, type Sh
 import { fonts, flyerInk } from "@/theme";
 import { fieldLabel, listOf, t } from "@/i18n";
 
+/** Roughly how many characters of description fit on one line of the card at normal text size. */
+const BLURB_CHARS_PER_LINE = 34;
 const STANCE_LABELS: Record<Stance, string> = { for: t("For", "Pour"), against: t("Against", "Contre"), unsure: t("Not sure", "J'hésite") };
 
 function nearbyLine(count: number): string | null {
@@ -49,7 +51,27 @@ function CityLean({ lean, fg }: { lean: Lean; fg: string }) {
   );
 }
 
-export function Flyer({ topic, stance, onStance, isTop = true, pull, joined = false }: { topic: TopicCard; stance: Stance | null; onStance: (stance: Stance | null) => void; isTop?: boolean; pull?: SharedValue<number>; joined?: boolean }) {
+export function Flyer({
+  topic,
+  stance,
+  onStance,
+  isTop = true,
+  pull,
+  joined = false,
+  onOpen,
+  full = false,
+}: {
+  topic: TopicCard;
+  stance: Stance | null;
+  onStance: (stance: Stance | null) => void;
+  isTop?: boolean;
+  pull?: SharedValue<number>;
+  joined?: boolean;
+  /** Opens the whole topic, for a description too long for the card. */
+  onOpen?: () => void;
+  /** Shows the whole description, for a screen with room to scroll. */
+  full?: boolean;
+}) {
   const { bg, fg } = flyerInk(topic.fieldTags[0]);
   const fields = listOf(topic.fieldTags.map((tag) => fieldLabel(tag as Field) ?? tag));
   const isQuestion = topic.kind === "question";
@@ -65,6 +87,7 @@ export function Flyer({ topic, stance, onStance, isTop = true, pull, joined = fa
   // Short screens, such as a 640dp phone, have no room for a long title at full size.
   const short = height < 720;
   const titleSize = (topic.title.length > 48 ? 32 : topic.title.length > 26 ? 38 : 46) * (short ? 0.75 : 1);
+  const blurbLines = short ? 3 : 5;
 
   return (
     <View style={styles.flyer} accessible={false}>
@@ -75,12 +98,18 @@ export function Flyer({ topic, stance, onStance, isTop = true, pull, joined = fa
           </Text>
         ) : null}
         <Text style={[styles.fields, { color: fg }]}>{fields}</Text>
-        <View style={styles.middle}>
+        {/* Tapping the words opens the whole topic. Screen readers get a "Read more" action on the card instead. */}
+        <Pressable onPress={onOpen} disabled={!onOpen} accessible={false} style={styles.middle}>
           <Text accessibilityRole="header" maxFontSizeMultiplier={1.2} adjustsFontSizeToFit minimumFontScale={0.6} numberOfLines={7} style={[styles.title, { color: fg, fontSize: titleSize, lineHeight: titleSize * 1.04 }]}>
             {topic.title}
           </Text>
-          {topic.blurb ? <Text maxFontSizeMultiplier={1.3} numberOfLines={short ? 3 : 5} style={[styles.blurb, short ? styles.blurbShort : null, { color: fg }]}>{topic.blurb}</Text> : null}
-        </View>
+          {topic.blurb ? <Text maxFontSizeMultiplier={1.3} numberOfLines={full ? undefined : blurbLines} style={[styles.blurb, short && !full ? styles.blurbShort : null, { color: fg }]}>{topic.blurb}</Text> : null}
+          {onOpen && topic.blurb.length > blurbLines * BLURB_CHARS_PER_LINE ? (
+            <Text maxFontSizeMultiplier={1.3} importantForAccessibility="no" style={[styles.readMore, { color: fg }]}>
+              {t("Read more", "Lire la suite")}
+            </Text>
+          ) : null}
+        </Pressable>
 
         {isQuestion ? (
           <View style={styles.stances}>
@@ -130,6 +159,7 @@ const styles = StyleSheet.create({
   title: { fontFamily: fonts.display },
   blurb: { fontFamily: fonts.body, fontSize: 18, lineHeight: 25 },
   blurbShort: { fontSize: 16, lineHeight: 21 },
+  readMore: { fontFamily: fonts.bodyBold, fontSize: 15, lineHeight: 20, textDecorationLine: "underline" },
   stances: { marginBottom: 12, gap: 10 },
   lean: { gap: 5 },
   leanBar: { flexDirection: "row", height: 8, borderRadius: 4, overflow: "hidden", gap: 2 },

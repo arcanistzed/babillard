@@ -103,7 +103,7 @@ export default function TopicLinkScreen() {
     <SafeAreaView edges={["bottom"]} style={styles.screen}>
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.flyer}>
-          <Flyer topic={topic} stance={mine === "joined" ? stance : null} onStance={chooseStance} joined={mine === "joined"} />
+          <Flyer topic={topic} stance={mine === "joined" ? stance : null} onStance={chooseStance} joined={mine === "joined"} full />
         </View>
         {error ? <ErrorText>{error}</ErrorText> : null}
 
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
   message: { flex: 1, padding: 24, gap: 16, justifyContent: "center" },
   screen: { flex: 1 },
   body: { padding: 16, gap: 12, flexGrow: 1 },
-  // The flyer fills its space, so it needs a height of its own inside a scroll view.
-  flyer: { height: 480 },
+  // The flyer fills its space, so it needs a height of its own inside a scroll view. A long description makes it taller.
+  flyer: { minHeight: 480 },
   status: { gap: 8 },
 });
