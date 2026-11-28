@@ -113,7 +113,8 @@ export const matches = sqliteTable(
     userB: text("user_b").notNull(),
     topicId: text("topic_id"),
     conversationId: text("conversation_id").notNull(),
-    state: text("state", { enum: ["active", "expired", "closed"] }).notNull().default("active"),
+    // expired: nobody wrote in time. closed: a block or a deleted account. ended: one of the two ended the chat.
+    state: text("state", { enum: ["active", "expired", "closed", "ended"] }).notNull().default("active"),
     expiresAt: integer("expires_at").notNull(),
     nudgedAt: integer("nudged_at"),
     createdAt: integer("created_at").notNull(),

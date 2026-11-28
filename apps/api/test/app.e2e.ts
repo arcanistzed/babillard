@@ -1705,6 +1705,116 @@ describe("silent matches", () => {
   });
 });
 
+/** The error body of a refused request, for telling apart refusals that share a status. */
+async function refusal(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof ApiError) return error.body;
+    throw error;
+  }
+  return null;
+}
+
+describe("undoing a swipe", () => {
+  it("puts a passed topic back, and takes a joined one off its waiting list", async () => {
+    const me = await person("seoul-11-kr");
+    await me.post("/deck/topics/poetry/swipe", { direction: "left" });
+    expect((await me.get("/deck/topics/poetry")).mine).toBe("passed");
+    await me.post("/deck/topics/poetry/undo");
+    expect((await me.get("/deck/topics/poetry")).mine).toBeNull();
+
+    await me.post("/deck/topics/poetry/swipe", { direction: "right" });
+    expect(cohortRowsFor(me.id)).toBe(1);
+    await me.post("/deck/topics/poetry/undo");
+    expect((await me.get("/deck/topics/poetry")).mine).toBeNull();
+    expect(cohortRowsFor(me.id)).toBe(0);
+    expect(await status(me.post("/deck/topics/poetry/undo"))).toBe(404);
+
+    // Two others joining after the undo don't make a group with someone who took their join back.
+    const [b, c] = await Promise.all([person("seoul-11-kr"), person("seoul-11-kr")]);
+    await b!.post("/deck/topics/poetry/swipe", { direction: "right" });
+    expect((await c!.post("/deck/topics/poetry/swipe", { direction: "right" })).groupConversationId).toBeNull();
+  });
+
+  it("only undoes someone's latest swipe, and only for a short while", async () => {
+    const me = await person("seoul-11-kr");
+    await me.post("/deck/topics/existentialism/swipe", { direction: "left" });
+    await sleep(5);
+    await me.post("/deck/topics/ancient-philosophy/swipe", { direction: "left" });
+    expect(await refusal(me.post("/deck/topics/existentialism/undo"))).toMatchObject({ error: "undo_expired" });
+    d1(`UPDATE topic_swipes SET created_at = created_at - 60000 WHERE user_id = '${me.id}'`);
+    expect(await refusal(me.post("/deck/topics/ancient-philosophy/undo"))).toMatchObject({ error: "undo_expired" });
+    expect((await me.get("/deck/topics/ancient-philosophy")).mine).toBe("passed");
+  });
+
+  it("keeps a join that opened a group", async () => {
+    const [a, b, c] = await Promise.all(Array.from({ length: 3 }, () => person("tokyo-40-jp")));
+    await a!.post("/deck/topics/medieval-history/swipe", { direction: "right" });
+    await b!.post("/deck/topics/medieval-history/swipe", { direction: "right" });
+    expect((await c!.post("/deck/topics/medieval-history/swipe", { direction: "right" })).groupConversationId).toBeTruthy();
+    expect(await refusal(c!.post("/deck/topics/medieval-history/undo"))).toMatchObject({ error: "already_matched" });
+    expect((await c!.get("/deck/topics/medieval-history")).mine).toBe("joined");
+  });
+
+  it("puts a person back after a pass or a one-sided yes, but keeps a match", async () => {
+    const [a, b] = await Promise.all([person("mumbai-16-in"), person("mumbai-16-in")]);
+    for (const client of [a!, b!]) await client.post("/deck/topics/urban-history/swipe", { direction: "right" });
+    const ids = async (client: Client) => (await client.get("/people")).map((card: any) => card.id);
+
+    await a!.post(`/people/${b!.id}/swipe`, { direction: "left" });
+    expect(await ids(a!)).not.toContain(b!.id);
+    await a!.post(`/people/${b!.id}/undo`);
+    expect(await ids(a!)).toContain(b!.id);
+
+    await a!.post(`/people/${b!.id}/swipe`, { direction: "right" });
+    await a!.post(`/people/${b!.id}/undo`);
+    // The yes is gone, so their yes alone isn't a match.
+    expect((await b!.post(`/people/${a!.id}/swipe`, { direction: "right" })).matched).toBe(false);
+    expect(await status(a!.post(`/people/${b!.id}/undo`))).toBe(404);
+
+    expect((await a!.post(`/people/${b!.id}/swipe`, { direction: "right" })).matched).toBe(true);
+    expect(await refusal(a!.post(`/people/${b!.id}/undo`))).toMatchObject({ error: "already_matched" });
+  });
+});
+
+describe("ending a chat", () => {
+  it("closes a one-on-one chat for both people, and keeps them apart in People", async () => {
+    const a = await person("new-york");
+    const b = await person("new-york");
+    const conversationId = await match(a, b, "history-of-science");
+    await a.say(conversationId, "hi");
+
+    await a.post(`/conversations/${conversationId}/end`);
+    for (const client of [a, b]) expect((await client.get("/conversations")).map((row: any) => row.id)).not.toContain(conversationId);
+    expect(await status(b.post(`/conversations/${conversationId}/messages`, sealedAlone(b, conversationId)))).toBe(403);
+    expect(await status(b.get(`/conversations/${conversationId}`))).toBe(410);
+    // Safe to retry, from either side.
+    await b.post(`/conversations/${conversationId}/end`);
+
+    // Unlike a match that expired in silence, sweeps don't bring them back, and swiping again opens nothing.
+    await sweep();
+    await sweep();
+    expect((await a.get("/people")).map((card: any) => card.id)).not.toContain(b.id);
+    expect((await b.get("/people")).map((card: any) => card.id)).not.toContain(a.id);
+    expect(await b.post(`/people/${a.id}/swipe`, { direction: "right" })).toEqual({ matched: false, conversationId: null });
+    expect(pushLog().filter((push) => push.data.id === conversationId && push.title !== "It's a match")).toHaveLength(0);
+  });
+
+  it("only ends one-on-one chats, and only for the people in them", async () => {
+    const [a, b, c] = await Promise.all(Array.from({ length: 3 }, () => person("tokyo-40-jp")));
+    await a!.post("/deck/topics/game-theory-in-everyday-life/swipe", { direction: "right" });
+    await b!.post("/deck/topics/game-theory-in-everyday-life/swipe", { direction: "right" });
+    const groupId = (await c!.post("/deck/topics/game-theory-in-everyday-life/swipe", { direction: "right" })).groupConversationId;
+    expect(await status(a!.post(`/conversations/${groupId}/end`))).toBe(400);
+
+    const conversationId = await match(a!, b!, "economic-history");
+    const stranger = await person("tokyo-40-jp");
+    expect(await status(stranger.post(`/conversations/${conversationId}/end`))).toBe(404);
+    expect((await b!.get("/conversations")).map((row: any) => row.id)).toContain(conversationId);
+  });
+});
+
 describe("safety", () => {
   it("block hides people from each other's cards and ends their direct chat", async () => {
     const a = await person("new-york");

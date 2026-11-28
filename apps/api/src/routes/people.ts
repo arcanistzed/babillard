@@ -1,4 +1,4 @@
-import { ageOn, inAgeRange, topicPhrase, isMutualMatch, matchExpiresAt, matchOpenerMessage, orderedPair, peopleSwipeSchema, pickBilingualOpener, rankPeople, visibleLookingFor, type Field, type LookingFor, type PeopleSwipeResult, type PersonCard, type Role } from "@babillard/shared";
+import { ageOn, inAgeRange, topicPhrase, isMutualMatch, matchExpiresAt, matchOpenerMessage, orderedPair, peopleSwipeSchema, pickBilingualOpener, rankPeople, visibleLookingFor, type Field, type LookingFor, type PeopleSwipeResult, type PersonCard, type Role, UNDO_WINDOW_MS } from "@babillard/shared";
 import { requestLanguage } from "../lib/language";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -124,8 +124,9 @@ async function sharedTopicId(db: Db, a: string, b: string): Promise<string | nul
 /**
  * The IDs come from the pair, so if both people swipe at the same moment both
  * batches target the same rows and only one of them inserts the match.
+ * Returns the match's chat, or null when the pair had a match that can't open again.
  */
-async function createMatch(env: Env, db: Db, a: string, b: string, topicId: string | null): Promise<string> {
+async function createMatch(env: Env, db: Db, a: string, b: string, topicId: string | null): Promise<string | null> {
   const [userA, userB] = orderedPair(a, b);
   const pairHash = await sha256Hex(`${userA}:${userB}`);
   const conversationId = `dm_${pairHash.slice(0, 32)}`;
@@ -153,13 +154,17 @@ async function createMatch(env: Env, db: Db, a: string, b: string, topicId: stri
   ]);
   if (inserted.length === 0) {
     // Two people whose match expired in silence can match again. The same chat opens again with a fresh countdown.
-    // A match closed by a block or a deleted account stays closed.
+    // A match closed by a block or a deleted account, or ended by one of the two, stays closed.
     const revived = await db
       .update(schema.matches)
       .set({ state: "active", topicId, createdAt: now, expiresAt: matchExpiresAt(now, jobOffsets(env)), nudgedAt: null })
       .where(and(eq(schema.matches.userA, userA), eq(schema.matches.userB, userB), eq(schema.matches.state, "expired")))
       .returning({ id: schema.matches.id });
-    if (revived.length === 0) return conversationId;
+    if (revived.length === 0) {
+      // The other swipe in a simultaneous pair made the match, or it was closed for good.
+      const [existing] = await db.select({ state: schema.matches.state }).from(schema.matches).where(and(eq(schema.matches.userA, userA), eq(schema.matches.userB, userB)));
+      return existing?.state === "active" ? conversationId : null;
+    }
     await db.update(schema.conversations).set({ topicId }).where(eq(schema.conversations.id, conversationId));
   }
 
@@ -214,7 +219,26 @@ people.post("/:id/swipe", async (c) => {
   }
 
   const conversationId = await createMatch(c.env, db, user.id, targetId, mine.viaTopicId);
-  return c.json({ matched: true, conversationId } satisfies PeopleSwipeResult);
+  return c.json({ matched: conversationId !== null, conversationId } satisfies PeopleSwipeResult);
+});
+
+/** Takes back someone's latest swipe on a person, so they show up again. A swipe that made a match stays. */
+people.post("/:id/undo", async (c) => {
+  const user = c.get("user");
+  const targetId = c.req.param("id");
+  const db = getDb(c.env);
+  const swipes = schema.peopleSwipes;
+  const [[mine], [theirs], [latest]] = await Promise.all([
+    db.select().from(swipes).where(and(eq(swipes.fromUser, user.id), eq(swipes.toUser, targetId))),
+    db.select().from(swipes).where(and(eq(swipes.fromUser, targetId), eq(swipes.toUser, user.id))),
+    db.select({ at: sql<number>`max(${swipes.createdAt})` }).from(swipes).where(eq(swipes.fromUser, user.id)),
+  ]);
+  if (!mine) throw fail(404, "nothing_to_undo");
+  if (mine.createdAt < (latest?.at ?? 0) || Date.now() - mine.createdAt > UNDO_WINDOW_MS) throw fail(409, "undo_expired");
+  if (isMutualMatch(mine.direction, theirs?.direction)) throw fail(409, "already_matched");
+
+  await db.delete(swipes).where(and(eq(swipes.fromUser, user.id), eq(swipes.toUser, targetId), eq(swipes.createdAt, mine.createdAt)));
+  return c.json({ ok: true });
 });
 
 export default people;

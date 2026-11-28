@@ -1,4 +1,4 @@
-import { DECK_PAGE_SIZE, FIELD_GROUPS, NEWCOMER_SWIPES, wordingRequestSchema, leanSummary, MEETUPS_HELD_MIN_SHOWN, outcomeSummary, rankTopics, type MyTopic, type MyTopics, type OutcomeCounts, topicStanceSchema, topicSwipeSchema, topicSubmissionSchema, type TopicCard, type TopicLink, type TopicSwipeResult } from "@babillard/shared";
+import { DECK_PAGE_SIZE, FIELD_GROUPS, NEWCOMER_SWIPES, wordingRequestSchema, leanSummary, MEETUPS_HELD_MIN_SHOWN, outcomeSummary, rankTopics, type MyTopic, type MyTopics, type OutcomeCounts, topicStanceSchema, topicSwipeSchema, topicSubmissionSchema, type TopicCard, type TopicLink, type TopicSwipeResult, UNDO_WINDOW_MS } from "@babillard/shared";
 import { suggestWording } from "../lib/ai";
 import { cohortName } from "../lib/cohorts";
 import { localizeTopic, requestLanguage, type Language } from "../lib/language";
@@ -257,6 +257,35 @@ deck.post("/topics/:id/swipe", async (c) => {
     }
   }
   return c.json({ groupConversationId } satisfies TopicSwipeResult);
+});
+
+/**
+ * Takes back someone's latest topic swipe, so the topic goes back in their deck. Only their most recent swipe, and
+ * only for a short while. A join comes off the waiting list first. A join that already put them in a group stays.
+ */
+deck.post("/topics/:id/undo", async (c) => {
+  const user = c.get("user");
+  const db = getDb(c.env);
+  const topicId = c.req.param("id");
+  const swipes = schema.topicSwipes;
+  const [swipe, [latest]] = await Promise.all([
+    mySwipe(db, user.id, topicId),
+    db.select({ at: sql<number>`max(${swipes.createdAt})` }).from(swipes).where(eq(swipes.userId, user.id)),
+  ]);
+  if (!swipe) throw fail(404, "nothing_to_undo");
+  if (swipe.createdAt < (latest?.at ?? 0) || Date.now() - swipe.createdAt > UNDO_WINDOW_MS) throw fail(409, "undo_expired");
+
+  if (swipe.direction === "right") {
+    if (await myGroupFor(db, user.id, topicId)) throw fail(409, "already_matched");
+    const [topic] = await db.select({ status: schema.topics.status }).from(schema.topics).where(eq(schema.topics.id, topicId));
+    // The cohort goes first, like leaving, so if it fails the join stays and undo can be tried again.
+    if (topic && topic.status !== "pending") {
+      const { groupConversationId } = await c.env.COHORT.getByName(cohortName(topicId, user.cityId!)).leave(user.id);
+      if (groupConversationId) throw fail(409, "already_matched");
+    }
+  }
+  await db.delete(swipes).where(and(eq(swipes.userId, user.id), eq(swipes.topicId, topicId), eq(swipes.createdAt, swipe.createdAt)));
+  return c.json({ ok: true });
 });
 
 const PASSED_SHOWN = 50;
