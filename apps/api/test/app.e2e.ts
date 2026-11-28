@@ -94,6 +94,17 @@ function d1(command: string): void {
   });
 }
 
+/** Runs SQL on the dev database and returns the last statement's rows. */
+function d1Rows<T = Record<string, unknown>>(command: string): T[] {
+  const output = execFileSync(join(apiDir, "../../node_modules/.bin/wrangler"), ["d1", "execute", "babillard", "--local", "--persist-to", DEV_DB, "--json", "--command", command], {
+    cwd: apiDir,
+    stdio: "pipe",
+    env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
+  });
+  const results = JSON.parse(output.toString()) as { results: T[] }[];
+  return results.at(-1)?.results ?? [];
+}
+
 /** How many places in any cohort's storage still hold this person: waiting or grouped, left groups, and group rosters. */
 function cohortRowsFor(userId: string): number {
   const dir = join(apiDir, DEV_DB, "v3/do/babillard-Cohort");
@@ -2220,6 +2231,15 @@ describe("moderation", () => {
     expect(history).toContain("resolved");
     expect(history).toContain("unbanned");
     expect(history).toContain(`/admin/users/${target.id}`);
+  });
+
+  it("drops push tickets too old to have a receipt, and keeps ones whose receipt isn't ready", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    d1(`INSERT INTO push_tickets (id, token, created_at) VALUES ('ticket-stale', 'ExponentPushToken[stale]', ${Date.now() - 2 * day}), ('ticket-fresh', 'ExponentPushToken[fresh]', ${Date.now()})`);
+    await sweep();
+    const left = d1Rows<{ id: string }>("SELECT id FROM push_tickets WHERE id LIKE 'ticket-%' ORDER BY id").map((row) => row.id);
+    d1("DELETE FROM push_tickets WHERE id LIKE 'ticket-%'");
+    expect(left).toEqual(["ticket-fresh"]);
   });
 
   it("removes closed reports and moderation history after two years, and keeps open reports", async () => {

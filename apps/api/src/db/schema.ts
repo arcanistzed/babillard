@@ -268,6 +268,20 @@ export const pushTokens = sqliteTable(
   (t) => [index("push_tokens_user_idx").on(t.userId)],
 );
 
+/**
+ * Expo's tickets for sent pushes. Expo only says a phone uninstalled the app in the receipt, which is ready some
+ * minutes later, so the cron sweep reads receipts for these and removes tokens that stopped working.
+ */
+export const pushTickets = sqliteTable(
+  "push_tickets",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("push_tickets_created_idx").on(t.createdAt)],
+);
+
 /** `id` is the SHA-256 of the bearer token, so a database leak does not leak live sessions. */
 export const sessions = sqliteTable(
   "sessions",

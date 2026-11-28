@@ -9,7 +9,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { getDb, schema, type Db } from "./db";
 import { jobOffsets, meetupAnnounceCooldownMs } from "./lib/config";
 import { venueNames } from "./lib/language";
-import { sendPush } from "./lib/push";
+import { checkPushReceipts, sendPush } from "./lib/push";
 import { newId, randomToken } from "./lib/tokens";
 
 const SWEEP_BATCH = 200;
@@ -17,7 +17,7 @@ const SWEEP_BATCH = 200;
 /** Every time-based job lives here. Each step claims a row before notifying, so a retry cannot double-send. */
 export async function runSweep(env: Env, now = Date.now()): Promise<void> {
   const db = getDb(env);
-  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts, continueCohortMoves };
+  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts, continueCohortMoves, checkPushReceipts: (env: Env, _db: Db, now: number) => checkPushReceipts(env, now) };
   for (const [name, job] of Object.entries(jobs)) {
     try {
       const handled = await job(env, db, now);
