@@ -3,7 +3,8 @@ import { deleteAccount } from "./lib/accounts";
 import { sendEmail } from "./lib/email";
 import { releaseExpiredPairs } from "./lib/matches";
 import { settleMeetup, withoutBlocksWithAny } from "./lib/meetupState";
-import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { getDb, schema, type Db } from "./db";
 import { jobOffsets, meetupAnnounceCooldownMs } from "./lib/config";
 import { venueNames } from "./lib/language";
@@ -26,19 +27,25 @@ export async function runSweep(env: Env, now = Date.now()): Promise<void> {
   }
 }
 
-function silentActiveMatches(db: Db) {
+/**
+ * Silent active matches a job is due for, oldest first. The due conditions are in the query, so matches that aren't
+ * due yet can't fill the batch and hold back ones that are. The jobs still check isNudgeDue and isMatchExpired.
+ */
+function silentActiveMatches(db: Db, due: SQL, order: SQLiteColumn) {
   return db
     .select({ match: schema.matches, lastUserMessageAt: schema.conversations.lastUserMessageAt })
     .from(schema.matches)
     .innerJoin(schema.conversations, eq(schema.conversations.id, schema.matches.conversationId))
-    .where(and(eq(schema.matches.state, "active"), isNull(schema.conversations.lastUserMessageAt)))
+    .where(and(eq(schema.matches.state, "active"), isNull(schema.conversations.lastUserMessageAt), due))
+    .orderBy(order)
     .limit(SWEEP_BATCH);
 }
 
 async function nudgeMatches(env: Env, db: Db, now: number): Promise<number> {
   const offsets = jobOffsets(env);
   let handled = 0;
-  for (const { match, lastUserMessageAt } of await silentActiveMatches(db)) {
+  const due = and(isNull(schema.matches.nudgedAt), lte(schema.matches.createdAt, now - offsets.nudgeAfterMs), gt(schema.matches.expiresAt, now))!;
+  for (const { match, lastUserMessageAt } of await silentActiveMatches(db, due, schema.matches.createdAt)) {
     if (!isNudgeDue({ ...match, lastUserMessageAt }, now, offsets)) continue;
     const claimed = await db
       .update(schema.matches)
@@ -64,14 +71,28 @@ async function nudgeMatches(env: Env, db: Db, now: number): Promise<number> {
 async function expireMatches(_env: Env, db: Db, now: number): Promise<number> {
   // Matches that expired on an earlier sweep stop keeping the pair apart in People.
   await releaseExpiredPairs(db);
-  const due = (await silentActiveMatches(db)).filter(({ match, lastUserMessageAt }) => isMatchExpired({ ...match, lastUserMessageAt }, now));
-  if (due.length === 0) return 0;
-  const expired = await db
-    .update(schema.matches)
-    .set({ state: "expired" })
-    .where(and(inArray(schema.matches.id, due.map(({ match }) => match.id)), eq(schema.matches.state, "active")))
-    .returning({ id: schema.matches.id });
-  return expired.length;
+  const due = (await silentActiveMatches(db, lte(schema.matches.expiresAt, now), schema.matches.expiresAt)).filter(({ match, lastUserMessageAt }) => isMatchExpired({ ...match, lastUserMessageAt }, now));
+  // A first message sent since the read above keeps the match.
+  const stillSilent = sql`not exists (select 1 from conversations as said_c where said_c.id = ${schema.matches.conversationId} and said_c.last_user_message_at is not null)`;
+  let expired = 0;
+  for (const ids of chunks(due.map(({ match }) => match.id), MAX_BOUND_IDS)) {
+    const rows = await db
+      .update(schema.matches)
+      .set({ state: "expired" })
+      .where(and(inArray(schema.matches.id, ids), eq(schema.matches.state, "active"), stillSilent))
+      .returning({ id: schema.matches.id });
+    expired += rows.length;
+  }
+  return expired;
+}
+
+// D1 allows 100 bound parameters in one statement, so long ID lists go in parts.
+const MAX_BOUND_IDS = 90;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const parts: T[][] = [];
+  for (let i = 0; i < items.length; i += size) parts.push(items.slice(i, i + size));
+  return parts;
 }
 
 /** People still in the chat who gave one of these answers. Someone who left can't open the meetup anymore. */

@@ -1454,7 +1454,7 @@ describe("meetups", () => {
     const a = await person("new-york");
     const b = await person("new-york");
     const stranger = await person("new-york");
-    const conversationId = await match(a, b, "urban-planning");
+    const conversationId = await match(a, b, "urban-history");
     const meetup = await a.post(`/meetups?conversationId=${conversationId}`, proposal());
     expect(await status(stranger.get(`/meetups/${meetup.id}`))).toBe(404);
     expect(await status(stranger.post(`/meetups/${meetup.id}/respond`, { response: "yes" }))).toBe(404);
@@ -1691,6 +1691,28 @@ describe("silent matches", () => {
     expect((await b.get("/conversations")).map((row: any) => row.id)).toContain(conversationId);
     await a.say(conversationId, "hello again");
     await waitFor(async () => pushLog().filter((push) => push.title === "It's a match" && push.data.id === conversationId), (rows) => rows.length === 2, "second match push");
+  });
+
+  it("nudges and expires a due match even when more than a batch of older silent matches aren't due", async () => {
+    // Older than any real match, already nudged, and far from expiring, so neither job is due for them.
+    const rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250)";
+    d1(
+      `${rows} INSERT INTO conversations (id, kind, created_at) SELECT 'starve_c' || i, 'direct', 1 FROM n; ` +
+        `${rows} INSERT INTO matches (id, user_a, user_b, conversation_id, state, expires_at, nudged_at, created_at) SELECT 'starve_m' || i, 'starve_a' || i, 'starve_b' || i, 'starve_c' || i, 'active', 9000000000000000, 1, 1 FROM n`,
+    );
+    try {
+      const a = await person("new-york");
+      const b = await person("new-york");
+      const conversationId = await match(a, b, "urban-history");
+      await sleep(2300);
+      await sweep();
+      await waitFor(async () => pushLog().filter((push) => push.title === "Your match is about to expire" && push.data.id === conversationId), (rows) => rows.length === 1, "nudge");
+      await sleep(2000);
+      await sweep();
+      await waitFor(() => a.get("/conversations"), (rows: any[]) => !rows.some((row) => row.id === conversationId), "expiry");
+    } finally {
+      d1("DELETE FROM matches WHERE id LIKE 'starve_m%'; DELETE FROM conversations WHERE id LIKE 'starve_c%'");
+    }
   });
 
   it("leaves a match alone once someone has written", async () => {
