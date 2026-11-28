@@ -102,7 +102,7 @@ export const peopleSwipes = sqliteTable(
     viaTopicId: text("via_topic_id"),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.fromUser, t.toUser] })],
+  (t) => [primaryKey({ columns: [t.fromUser, t.toUser] }), index("people_swipes_to_idx").on(t.toUser)],
 );
 
 export const matches = sqliteTable(
@@ -122,22 +122,28 @@ export const matches = sqliteTable(
     uniqueIndex("matches_pair_idx").on(t.userA, t.userB),
     index("matches_conversation_idx").on(t.conversationId),
     index("matches_sweep_idx").on(t.state, t.createdAt),
+    index("matches_expiry_idx").on(t.state, t.expiresAt),
+    index("matches_user_b_idx").on(t.userB),
   ],
 );
 
-export const conversations = sqliteTable("conversations", {
-  id: text("id").primaryKey(),
-  kind: text("kind", { enum: ["direct", "group"] }).notNull(),
-  topicId: text("topic_id"),
-  localityId: text("locality_id"),
-  lastMessagePreview: text("last_message_preview"),
-  lastMessagePreviewFr: text("last_message_preview_fr"),
-  lastMessageEnvelope: text("last_message_envelope", { mode: "json" }).$type<Envelope>(),
-  lastMessageSenderId: text("last_message_sender_id"),
-  lastMessageAt: integer("last_message_at"),
-  lastUserMessageAt: integer("last_user_message_at"),
-  createdAt: integer("created_at").notNull(),
-});
+export const conversations = sqliteTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: ["direct", "group"] }).notNull(),
+    topicId: text("topic_id"),
+    localityId: text("locality_id"),
+    lastMessagePreview: text("last_message_preview"),
+    lastMessagePreviewFr: text("last_message_preview_fr"),
+    lastMessageEnvelope: text("last_message_envelope", { mode: "json" }).$type<Envelope>(),
+    lastMessageSenderId: text("last_message_sender_id"),
+    lastMessageAt: integer("last_message_at"),
+    lastUserMessageAt: integer("last_user_message_at"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("conversations_topic_idx").on(t.topicId, t.kind)],
+);
 
 export const conversationMembers = sqliteTable(
   "conversation_members",
@@ -176,7 +182,7 @@ export const meetups = sqliteTable(
     announcedAt: integer("announced_at"),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("meetups_conversation_idx").on(t.conversationId), index("meetups_sweep_idx").on(t.state, t.startsAt), index("meetups_series_idx").on(t.repeat, t.endsAt)],
+  (t) => [index("meetups_conversation_idx").on(t.conversationId), index("meetups_sweep_idx").on(t.state, t.startsAt), index("meetups_series_idx").on(t.repeat, t.endsAt), index("meetups_next_idx").on(t.nextMeetupId)],
 );
 
 /** Who has invited a guest to a meetup, so the chat hears about it once per person. */
