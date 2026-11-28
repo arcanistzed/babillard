@@ -1,10 +1,11 @@
-import { GROUP_MEETUP_CONFIRM_YES, MEETUP_REPEAT_MS, isCheckinDue, isMatchExpired, isNudgeDue, isProposalStale, isReminderDue, pickBilingualOpener } from "@babillard/shared";
+import { MEETUP_REPEAT_MS, isCheckinDue, isMatchExpired, isNudgeDue, isProposalStale, isReminderDue, pickBilingualOpener } from "@babillard/shared";
 import { deleteAccount } from "./lib/accounts";
 import { continueCohortMoves } from "./lib/cohortMoves";
 import { sendEmail } from "./lib/email";
 import { releaseExpiredPairs } from "./lib/matches";
 import { purgeChats } from "./lib/chatRooms";
 import { settleMeetup, withoutBlocksWithAny } from "./lib/meetupState";
+import { requiredYesSql } from "./lib/meetupSql";
 import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { getDb, schema, type Db } from "./db";
@@ -123,13 +124,13 @@ const SETTLE_BATCH = 25;
 async function settleMeetups(env: Env, db: Db, now: number): Promise<number> {
   const yes = sql<number>`(select count(*) from meetup_responses as yes_r inner join conversation_members as yes_m on yes_m.user_id = yes_r.user_id and yes_m.conversation_id = "meetups"."conversation_id" where yes_r.meetup_id = "meetups"."id" and yes_r.response = 'yes')`;
   const members = sql<number>`(select count(*) from conversation_members as all_m where all_m.conversation_id = "meetups"."conversation_id")`;
-  // requiredYesCount in SQL: two in a direct chat, otherwise three or everyone left if fewer.
-  const required = sql<number>`(case when "conversations"."kind" = 'direct' then 2 else min(${GROUP_MEETUP_CONFIRM_YES}, max(${members}, 2)) end)`;
+  const kind = sql`"conversations"."kind"`;
+  const required = requiredYesSql(kind, members);
   // A one-on-one closed by a block or an ended match, or missing a member, has nobody left to tell.
   const open = sql`("conversations"."kind" = 'group' or (${members} >= 2 and not exists (select 1 from matches as closed_m where closed_m.conversation_id = "meetups"."conversation_id" and closed_m.state != 'active')))`;
-  // requiredYesToStayConfirmed in SQL: the same, counting only people who were there when the meetup was proposed.
+  // requiredYesToStayConfirmed: the same rule, counting only people who were there when the meetup was proposed.
   const membersAtProposal = sql<number>`(select count(*) from conversation_members as then_m where then_m.conversation_id = "meetups"."conversation_id" and then_m.joined_at <= "meetups"."created_at")`;
-  const toStay = sql<number>`(case when "conversations"."kind" = 'direct' then 2 else min(${GROUP_MEETUP_CONFIRM_YES}, max(${membersAtProposal}, 2)) end)`;
+  const toStay = requiredYesSql(kind, membersAtProposal);
   const wrongState = sql`((${schema.meetups.state} = 'confirmed' and ${yes} < ${toStay}) or (${schema.meetups.state} = 'proposed' and ${yes} >= ${required}))`;
   const unannounced = sql`(coalesce(${schema.meetups.announcedState}, 'proposed') != ${schema.meetups.state} and (${schema.meetups.announcedAt} is null or ${schema.meetups.announcedAt} <= ${now - meetupAnnounceCooldownMs(env)}))`;
   const candidates = await db
