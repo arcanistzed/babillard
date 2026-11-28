@@ -56,7 +56,7 @@ To start over, stop the server and delete `apps/api/.wrangler/state`. Deleting o
 Then run the app, either way:
 
 - **Expo Go** is the quickest. It can't receive push notifications or open sign-in links, but the six-digit code works. Run `cd apps/mobile && npx expo start --go` with the Expo Go version for SDK 58.
-- **A development build** does everything, and takes longer the first time. Run `cp apps/mobile/.env.example apps/mobile/.env`, then `pnpm --filter @babillard/mobile android`. React Native on Android needs JDK 17 or 21, so point `JAVA_HOME` at one if your default is newer. iOS needs a Mac.
+- **A development build** does everything, and takes longer the first time. Run `cp apps/mobile/.env.example apps/mobile/.env`, then `pnpm --filter @babillard/mobile android`. React Native on Android needs JDK 17 or 21, so point `JAVA_HOME` at one if your default is newer. iOS needs a Mac. Git ignores `apps/mobile/android`, which is generated from `app.config.ts`. After pulling changes to the config, plugins or native modules, regenerate it with `cd apps/mobile && npx expo prebuild --clean -p android` (or delete it and run `npx expo run:android`), or the stale folder keeps the old permissions and settings.
 
 The default API URL works on an Android emulator. For a physical phone, put your computer's LAN address in `apps/mobile/.env` and in `PUBLIC_ORIGIN` in `.dev.vars`. In development, the check-your-inbox screen shows the sign-in code and no email goes out.
 

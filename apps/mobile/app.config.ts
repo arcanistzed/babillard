@@ -34,6 +34,8 @@ const config: ExpoConfig = {
     supportsTablet: false,
     // Standard HTTPS only, so TestFlight doesn't ask about export compliance on every build.
     config: { usesNonExemptEncryption: false },
+    // The system's add-event sheet needs no calendar access from iOS 17, but iOS 16 still asks for it.
+    infoPlist: { NSCalendarsUsageDescription: "Babillard adds meetups you confirm to your calendar." },
     ...(isRealHost ? { associatedDomains: [`applinks:${apiHost}`] } : {}),
   },
   android: {
@@ -41,6 +43,20 @@ const config: ExpoConfig = {
     versionCode: versionCode(version),
     softwareKeyboardLayoutMode: "resize",
     googleServicesFile: "./google-services.json",
+    predictiveBackGestureEnabled: true,
+    // Libraries and the template ask for these, but the app never uses them: location is only ever coarse (a city),
+    // photos come from the system picker, backups go through the system file picker, and meetups are added through
+    // the calendar app's own screen. Play asks about every permission in the manifest.
+    blockedPermissions: [
+      "android.permission.ACCESS_FINE_LOCATION",
+      "android.permission.READ_CALENDAR",
+      "android.permission.WRITE_CALENDAR",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+      "android.permission.CAMERA",
+      "android.permission.RECORD_AUDIO",
+      "android.permission.SYSTEM_ALERT_WINDOW",
+    ],
     adaptiveIcon: { foregroundImage: "./assets/adaptive-icon.png", monochromeImage: "./assets/monochrome-icon.png", backgroundColor: "#FF5FAE" },
     // Sign-in links, topic links and invites open the app when it's installed, and the web page when it isn't.
     ...(isRealHost
@@ -56,7 +72,8 @@ const config: ExpoConfig = {
     "expo-font",
     // Android draws the status-bar icon as a white silhouette, so it needs its own transparent image.
     ["expo-notifications", { icon: "./assets/notification-icon.png", color: "#FF5FAE" }],
-    ["expo-calendar", { calendarPermission: "Babillard adds meetups you confirm to your calendar.", remindersPermission: false }],
+    // No expo-calendar plugin: it adds calendar permissions, and createEventInCalendarAsync opens the calendar app's
+    // own screen, which needs none.
     ["expo-image-picker", { photosPermission: "Babillard uses a photo you choose for your profile.", cameraPermission: false, microphonePermission: false }],
     ["expo-location", { locationWhenInUsePermission: "Babillard uses your location once to suggest your city. It stays on your phone.", locationAlwaysAndWhenInUsePermission: false, locationAlwaysPermission: false }],
   ],
