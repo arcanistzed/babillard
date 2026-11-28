@@ -12,7 +12,7 @@ How to publish the Android app on Google Play. The `production` build profile ma
    ```
    Upload the first bundle by hand in the Console, because Google's API can't create an app's first release.
 4. **Add Play's signing key in two places.** Play re-signs the app with its own key, so the fingerprints change.
-   - Copy the SHA-256 under Test and release > App integrity > App signing into `ANDROID_CERT_SHA256` in `apps/api/wrangler.jsonc`, after the current one and a comma, and deploy. Otherwise sign-in links won't open the app.
+   - Copy the SHA-256 under Test and release > App integrity > App signing into `ANDROID_CERT_SHA256` in `apps/api/wrangler.jsonc`, after the current one and a comma (keep the EAS key, which still signs the website's APK), and deploy the API. Check that `https://babillard.app/.well-known/assetlinks.json` lists both. Otherwise sign-in, topic and invite links won't open the Play install.
    - Add its SHA-1 to the Android API key's restrictions in Google Cloud > Credentials. Otherwise push token registration fails.
 5. **Run the closed test.** A new personal account needs 12 testers opted in for 14 days in a row before the app can go public, so about three weeks.
 6. **Let EAS upload later builds.** In Google Cloud, create a service account with access to the app in Play Console, download its JSON key, and save it as `apps/mobile/play-service-account.json`, which Git ignores.
@@ -20,6 +20,7 @@ How to publish the Android app on Google Play. The `production` build profile ma
    cd apps/mobile && npx eas-cli submit --platform android --profile production
    ```
    That uploads to the internal track, and you promote the release in the Console.
+7. **Publish JavaScript-only fixes over the air** with `cd apps/mobile && node scripts/update-android.ts --channel production "What changed"`. The script sets `EXPO_PUBLIC_DISTRIBUTION=play` from `eas.json`, so the update never offers the APK, and refuses when native code changed since the newest production build. Never run `eas update --channel production` by hand. Native changes need a new bundle through steps 3 and 6.
 
 People who installed the APK from babillard.app can't update to the Play version in place, because the signatures differ. They uninstall and install from Play, then sign in again. Messages from before only come back if they saved a backup.
 
@@ -70,17 +71,22 @@ Babillard est réservé aux personnes de 18 ans et plus. L'application est gratu
 - **Ads:** none.
 - **Data safety** answers come from the privacy policy. Check them against it before submitting.
 
-| Data | Collected | Why | Optional |
-| --- | --- | --- | --- |
-| Email address | Yes | Account, sign-in | No |
-| Name | Yes | App functionality | No |
-| Date of birth (other personal info) | Yes | Age check, shown as age | No |
-| Photos | Yes | Profile picture | Yes |
-| Messages | No | End-to-end encrypted, so we can't read them | |
-| App interactions (topics, swipes, meetups) | Yes | App functionality | No |
-| Crash logs | Yes | Fixing problems, no account ID | No |
-| Device or other IDs (push token) | Yes | Notifications | Yes |
-| Location | No | The city is chosen on the phone, coordinates never leave it | |
+| Data (Play category) | Collected | Shared | Why | Optional |
+| --- | --- | --- | --- | --- |
+| Email address (Personal info) | Yes | No | Account management, sign-in | No |
+| Name (Personal info) | Yes | No | App functionality | No |
+| Date of birth, role, campus, fields, school email (Other personal info) | Yes | No | App functionality, age check (shown as age) | No |
+| Approximate location (Location) | Yes | No | App functionality. The city is stored on our servers; GPS coordinates stay on the phone | No |
+| Photos | Yes | No | App functionality (profile picture) | Yes |
+| Line about yourself, suggested topics (Other user-generated content) | Yes | No | App functionality | Yes |
+| Messages (Other in-app messages) | No | No | End-to-end encrypted, so we can't read them. Play exempts end-to-end encrypted data | |
+| App interactions (topics, swipes, matches, meetups, usage events) | Yes | No | App functionality, Analytics | No |
+| Crash logs (App info and performance) | Yes | No | Analytics. No account ID, deleted after 30 days | No |
+| Other app performance data (app version, platform, daily activity) | Yes | No | Analytics | No |
+| Device or other IDs (push token) | Yes | No | App functionality (notifications) | Yes |
+
+- Precise location: not collected. The app asks for coarse location only, and `ACCESS_FINE_LOCATION` is blocked in `app.config.ts`.
+- First-party usage analytics (daily active use per account, app version, platform, counts of product events such as swipes and matches) stay in our own database and aren't shared. Mark them as linked to the account if the stored rows carry an account ID.
 
 - Data is encrypted in transit, nothing is sold or shared for advertising, and people can delete their account in the app.
 - Cloudflare, Amazon, Expo, Google, Apple, and Anthropic process data for us as service providers, which Play doesn't count as sharing.

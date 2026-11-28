@@ -63,6 +63,9 @@
     "ACCESS_AUD": "1a85a5c256e7112a4102ae7618d91089b6b4ab5f3c266222fec7c38e5d4a8bf7",
     "APPLE_APP_ID": "",
     "ANDROID_PACKAGE": "com.babillard",
+    // Comma-separated SHA-256 signing fingerprints that assetlinks.json vouches for. The first is the EAS key that signs
+    // the APK on babillard.app. Once the app is on Google Play, append Play App Signing's SHA-256 (Play Console > Test and
+    // release > App integrity > App signing) after a comma, or App Links won't open the Play install (docs/play-store.md).
     "ANDROID_CERT_SHA256": "03:61:92:0A:C1:8C:FF:A2:27:AB:1C:45:E1:9E:DD:52:DC:73:FD:37:7E:00:1C:2F:84:E9:36:BE:34:39:92:EB",
     "NUDGE_AFTER_MS": "",
     "MATCH_EXPIRY_MS": "",
