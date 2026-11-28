@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Modal, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import Animated, { Easing, FadeIn, FadeInDown, interpolate, useAnimatedStyle, useSharedValue, withDelay, withTiming, ZoomIn } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { haptics } from "@/haptics";
@@ -40,14 +40,15 @@ export function Celebration({ title, body, action, onAction, onDismiss, dismissL
         {Array.from({ length: TAB_COUNT }, (_, index) => (
           <FallingTab key={index} index={index} />
         ))}
-        <View style={styles.copy}>
-          <Animated.Text entering={ZoomIn.springify().damping(13)} accessibilityRole="header" style={styles.title}>
+        {/* Scrolls at the largest text sizes, so the words never run under the buttons. */}
+        <ScrollView contentContainerStyle={styles.copy}>
+          <Animated.Text entering={ZoomIn.springify().damping(13)} accessibilityRole="header" maxFontSizeMultiplier={1.3} style={styles.title}>
             {title}
           </Animated.Text>
           <Animated.Text entering={FadeIn.delay(180).duration(240)} style={styles.body}>
             {body}
           </Animated.Text>
-        </View>
+        </ScrollView>
         <Animated.View entering={FadeInDown.delay(260).duration(260)} style={styles.actions}>
           <Button label={action} onPress={onAction} style={styles.primary} textColor={PINK} />
           <Button label={dismissLabel} kind="secondary" onPress={onDismiss} style={styles.secondary} textColor={INK} />
@@ -60,7 +61,7 @@ export function Celebration({ title, body, action, onAction, onDismiss, dismissL
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: PINK, padding: 24 },
   tab: { position: "absolute", top: 0, width: 16, height: 40, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 },
-  copy: { flex: 1, justifyContent: "center", gap: 16 },
+  copy: { flexGrow: 1, justifyContent: "center", gap: 16, paddingVertical: 16 },
   title: { fontFamily: fonts.display, fontSize: 60, lineHeight: 62, color: INK },
   body: { fontFamily: fonts.body, fontSize: 20, lineHeight: 28, color: INK },
   actions: { gap: 10 },
