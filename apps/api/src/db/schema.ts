@@ -18,7 +18,7 @@ export const users = sqliteTable(
     language: text("language", { enum: ["en", "fr"] }).notNull().default("en"),
     termsVersion: text("terms_version"),
     termsAcceptedAt: integer("terms_accepted_at"),
-    /** Updated at most daily. Accounts unused for two years are removed. */
+    /** Set when the account is created, then updated at most daily. Accounts unused for two years are removed. */
     lastActiveAt: integer("last_active_at"),
     inactivityWarnedAt: integer("inactivity_warned_at"),
     createdAt: integer("created_at").notNull(),

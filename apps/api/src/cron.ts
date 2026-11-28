@@ -341,32 +341,57 @@ const INACTIVITY_NOTICE_MS = 30 * DAY_MS;
 // Small batches keep a sweep short. Anything left waits for the next one, five minutes later.
 const INACTIVITY_BATCH = 25;
 
-const lastUsed = sql`coalesce(${schema.users.lastActiveAt}, ${schema.users.createdAt})`;
-
+/**
+ * Accounts get last_active_at when they are created, and accounts from before that were backfilled from created_at,
+ * so the column is compared directly and the activity index serves these queries.
+ * Each warning is claimed before it is sent, so a sweep that overlaps another or is retried can't send it twice.
+ * A warning that fails to send is released for the next sweep, so nobody is deleted without having been warned.
+ */
 async function warnInactiveAccounts(env: Env, db: Db, now: number): Promise<number> {
-  const due = await db
-    .select({ id: schema.users.id, email: schema.users.email, language: schema.users.language })
-    .from(schema.users)
-    .where(and(eq(schema.users.status, "active"), isNull(schema.users.inactivityWarnedAt), lt(lastUsed, now - INACTIVE_AFTER_MS + INACTIVITY_NOTICE_MS)))
+  const users = schema.users;
+  const due = db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.status, "active"), isNull(users.inactivityWarnedAt), lt(users.lastActiveAt, now - INACTIVE_AFTER_MS + INACTIVITY_NOTICE_MS)))
+    .orderBy(users.lastActiveAt)
     .limit(INACTIVITY_BATCH);
-  for (const user of due) {
+  const claimed = await db
+    .update(users)
+    .set({ inactivityWarnedAt: now })
+    .where(and(inArray(users.id, due), isNull(users.inactivityWarnedAt)))
+    .returning({ id: users.id, email: users.email, language: users.language });
+  let sent = 0;
+  for (const user of claimed) {
     const french = user.language === "fr";
     const text = french
       ? "Vous n'avez pas utilisé Babillard depuis presque deux ans. Nous supprimerons donc votre compte et vos renseignements dans 30 jours. Pour garder votre compte, ouvrez l'application et connectez-vous."
       : "You haven't used Babillard in almost two years, so we'll delete your account and your information in 30 days. To keep your account, open the app and sign in.";
     const subject = french ? "Votre compte Babillard sera supprimé dans 30 jours" : "Your Babillard account will be deleted in 30 days";
-    await sendEmail(env, { to: user.email, subject, text, html: `<p>${text}</p>` });
-    await db.update(schema.users).set({ inactivityWarnedAt: now }).where(eq(schema.users.id, user.id));
+    try {
+      await sendEmail(env, { to: user.email, subject, text, html: `<p>${text}</p>` });
+      sent += 1;
+    } catch (error) {
+      console.error(JSON.stringify({ event: "inactivity_warning_failed", error: String(error) }));
+      await db.update(users).set({ inactivityWarnedAt: null }).where(and(eq(users.id, user.id), eq(users.inactivityWarnedAt, now)));
+    }
   }
-  return due.length;
+  return sent;
 }
 
 async function deleteInactiveAccounts(env: Env, db: Db, now: number): Promise<number> {
   const due = await db
     .select({ id: schema.users.id })
     .from(schema.users)
-    .where(and(eq(schema.users.status, "active"), isNotNull(schema.users.inactivityWarnedAt), lt(schema.users.inactivityWarnedAt, now - INACTIVITY_NOTICE_MS), lt(lastUsed, now - INACTIVE_AFTER_MS)))
+    .where(and(eq(schema.users.status, "active"), lt(schema.users.lastActiveAt, now - INACTIVE_AFTER_MS), isNotNull(schema.users.inactivityWarnedAt), lt(schema.users.inactivityWarnedAt, now - INACTIVITY_NOTICE_MS)))
     .limit(INACTIVITY_BATCH);
-  for (const user of due) await deleteAccount(env, user.id);
-  return due.length;
+  let deleted = 0;
+  for (const user of due) {
+    try {
+      await deleteAccount(env, user.id);
+      deleted += 1;
+    } catch (error) {
+      console.error(JSON.stringify({ event: "inactive_delete_failed", error: String(error) }));
+    }
+  }
+  return deleted;
 }
