@@ -209,6 +209,8 @@ cd apps/mobile && node scripts/update-android.ts "What changed"
 
 An update only reaches installs whose native code has the same fingerprint (`runtimeVersion` in `app.config.ts`, tuned by `fingerprint.config.js`). The script compares this checkout's fingerprint with the one the latest GitHub release recorded, and refuses when native code changed, such as a new Expo module. Then release a new APK instead.
 
+The Google Play build takes updates on its own channel: `node scripts/update-android.ts --channel production "What changed"`. That bakes in the production profile's variables from `eas.json`, including `EXPO_PUBLIC_DISTRIBUTION=play`, and compares the fingerprint with the newest finished production build on EAS. When native code changed, release through Play instead (`docs/play-store.md`).
+
 To release a new Android version:
 
 1. Raise `version` in `apps/mobile/app.config.ts` and commit it. Android's version code comes from it (0.3.2 is 302, 1.0.0 is 10000), so it's the only number to change.

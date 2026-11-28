@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState, Linking, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
+import * as Updates from "expo-updates";
 import { BASE_URL } from "@/api";
 import { t } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -17,8 +18,9 @@ export type UpdateState = { kind: "current" } | { kind: "available" | "required"
 /**
  * Set on the Google Play build. Play's policy forbids an app from updating itself any other way, so
  * that build never offers the download from babillard.app, and a build too old to work sends people to Play.
+ * The channel is baked into the native build, so it still holds if an update was published without the variable.
  */
-const FROM_PLAY = process.env.EXPO_PUBLIC_DISTRIBUTION === "play";
+const FROM_PLAY = process.env.EXPO_PUBLIC_DISTRIBUTION === "play" || Updates.channel === "production";
 const PLAY_URL = "https://play.google.com/store/apps/details?id=com.babillard";
 
 /**
