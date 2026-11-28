@@ -1666,6 +1666,8 @@ describe("silent matches", () => {
     await waitFor(() => a.get("/conversations"), (rows: any[]) => !rows.some((row) => row.id === conversationId), "expiry");
     expect(await status(a.post(`/conversations/${conversationId}/messages`, sealedAlone(a, conversationId)))).toBe(403);
     expect(await status(a.get(`/conversations/${conversationId}`))).toBe(410);
+    const startsAt = Date.now() + 3_600_000;
+    expect(await status(a.post(`/meetups?conversationId=${conversationId}`, { startsAt, endsAt: startsAt + 3_600_000, venueKind: "cafe" }))).toBe(410);
   });
 
   it("lets two people whose match expired find each other again, and match only if both say yes again", async () => {

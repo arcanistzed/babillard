@@ -11,7 +11,7 @@ import { sendPush } from "../lib/push";
 import { newId, randomToken } from "../lib/tokens";
 import { requireAuth, requireOnboarded } from "../middleware";
 import type { AppEnv } from "../types";
-import { requireMember } from "./conversations";
+import { requireMember, requireOpenMatch } from "./conversations";
 
 type MeetupRow = typeof schema.meetups.$inferSelect;
 
@@ -100,6 +100,8 @@ meetups.post("/", async (c) => {
 
   const db = getDb(c.env);
   const { conversation } = await requireMember(db, conversationId, user.id);
+  // A one-on-one chat closes with its match, and the chat screen can't be reached after that either.
+  await requireOpenMatch(db, conversationId);
   const now = Date.now();
   if (input.startsAt < now - START_GRACE_MS) throw fail(400, "starts_in_the_past");
   if (input.endsAt - input.startsAt > MAX_DURATION_MS) throw fail(400, "too_long");
