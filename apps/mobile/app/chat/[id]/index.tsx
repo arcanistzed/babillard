@@ -143,7 +143,7 @@ export default function Chat() {
       {detail?.expiresAt && !hasOwnMessage ? (
         <View style={[styles.banner, { backgroundColor: theme.accent }]}>
           <T variant="small" style={{ color: theme.onAccent, fontFamily: fonts.bodyBold }}>
-            {t(`${timeLeft(detail.expiresAt)} left to say hi`, `Il reste ${timeLeft(detail.expiresAt)} pour dire bonjour`)}
+            {t(`Say hi within ${timeLeft(detail.expiresAt)} or this chat closes`, `Dites bonjour d'ici ${timeLeft(detail.expiresAt)}, sinon cette discussion se ferme`)}
           </T>
         </View>
       ) : null}

@@ -2,7 +2,7 @@ import type { InboxItem } from "@babillard/shared";
 import { useQuery } from "@tanstack/react-query";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "@/api";
 import { useAuth } from "@/auth";
@@ -74,7 +74,7 @@ function Row({ item, preview }: { item: InboxItem; preview: string | null }) {
         ) : null}
         {expiring ? (
           <T variant="small" style={{ color: theme.accent, fontFamily: fonts.bodyBold }}>
-            {t(`${timeLeft(item.expiresAt!)} left to say hi`, `Il reste ${timeLeft(item.expiresAt!)} pour dire bonjour`)}
+            {t(`Say hi within ${timeLeft(item.expiresAt!)} or this chat closes`, `Dites bonjour d'ici ${timeLeft(item.expiresAt!)}, sinon cette discussion se ferme`)}
           </T>
         ) : null}
       </View>
@@ -116,7 +116,9 @@ export default function Inbox() {
           </>
         }
         ListEmptyComponent={
-          inbox.isPending ? undefined : inbox.isError ? (
+          inbox.isPending ? (
+            <ActivityIndicator accessibilityLabel={t("Loading your chats", "Chargement de vos discussions")} style={styles.loading} />
+          ) : inbox.isError ? (
             <View style={styles.empty}>
               <ErrorText>{t("Couldn't load your chats. Check your connection.", "Impossible de charger vos discussions. Vérifiez votre connexion.")}</ErrorText>
               <Button label={t("Try again", "Réessayer")} kind="secondary" onPress={() => inbox.refetch()} />
@@ -124,6 +126,7 @@ export default function Inbox() {
           ) : (
             <View style={styles.empty}>
               <T variant="heading">{t("No chats yet", "Aucune discussion pour l'instant")}</T>
+              <T muted>{t("A group chat opens when 3 people near you join the same topic. A one-on-one chat opens when you and someone in People both say Let's talk.", "Une discussion de groupe s'ouvre quand 3 personnes près de vous rejoignent le même sujet. Une discussion à deux s'ouvre quand vous et quelqu'un dans Personnes dites tous les deux Parlons-en.")}</T>
               <Button label={t("Pick topics", "Choisir des sujets")} onPress={() => router.navigate("/deck")} />
               <Button label={t("Invite a friend", "Inviter quelqu'un")} kind="secondary" onPress={inviteToApp} />
             </View>
@@ -139,6 +142,7 @@ const styles = StyleSheet.create({
   title: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14 },
   row: { flexDirection: "row", gap: 14, alignItems: "center", paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth },
   rowBody: { flex: 1, gap: 1 },
-  badge: { minWidth: 26, height: 26, borderRadius: 13, paddingHorizontal: 7, alignItems: "center", justifyContent: "center" },
+  badge: { minWidth: 26, minHeight: 26, borderRadius: 13, paddingHorizontal: 7, alignItems: "center", justifyContent: "center" },
   empty: { padding: 20, gap: 12 },
+  loading: { padding: 32 },
 });
