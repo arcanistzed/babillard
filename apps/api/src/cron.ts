@@ -3,6 +3,7 @@ import { deleteAccount } from "./lib/accounts";
 import { continueCohortMoves } from "./lib/cohortMoves";
 import { sendEmail } from "./lib/email";
 import { releaseExpiredPairs } from "./lib/matches";
+import { purgeChats } from "./lib/chatRooms";
 import { settleMeetup, withoutBlocksWithAny } from "./lib/meetupState";
 import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
@@ -13,6 +14,8 @@ import { checkPushReceipts, sendPush } from "./lib/push";
 import { newId, randomToken } from "./lib/tokens";
 
 const SWEEP_BATCH = 200;
+// Each expired chat is cleared with a call to its room, so fewer expire in one sweep. The rest wait five minutes.
+const EXPIRE_BATCH = 100;
 
 /** Every time-based job lives here. Each step claims a row before notifying, so a retry cannot double-send. */
 export async function runSweep(env: Env, now = Date.now()): Promise<void> {
@@ -32,14 +35,14 @@ export async function runSweep(env: Env, now = Date.now()): Promise<void> {
  * Silent active matches a job is due for, oldest first. The due conditions are in the query, so matches that aren't
  * due yet can't fill the batch and hold back ones that are. The jobs still check isNudgeDue and isMatchExpired.
  */
-function silentActiveMatches(db: Db, due: SQL, order: SQLiteColumn) {
+function silentActiveMatches(db: Db, due: SQL, order: SQLiteColumn, limit = SWEEP_BATCH) {
   return db
     .select({ match: schema.matches, lastUserMessageAt: schema.conversations.lastUserMessageAt })
     .from(schema.matches)
     .innerJoin(schema.conversations, eq(schema.conversations.id, schema.matches.conversationId))
     .where(and(eq(schema.matches.state, "active"), isNull(schema.conversations.lastUserMessageAt), due))
     .orderBy(order)
-    .limit(SWEEP_BATCH);
+    .limit(limit);
 }
 
 async function nudgeMatches(env: Env, db: Db, now: number): Promise<number> {
@@ -69,22 +72,24 @@ async function nudgeMatches(env: Env, db: Db, now: number): Promise<number> {
   return handled;
 }
 
-async function expireMatches(_env: Env, db: Db, now: number): Promise<number> {
+async function expireMatches(env: Env, db: Db, now: number): Promise<number> {
   // Matches that expired on an earlier sweep stop keeping the pair apart in People.
   await releaseExpiredPairs(db);
-  const due = (await silentActiveMatches(db, lte(schema.matches.expiresAt, now), schema.matches.expiresAt)).filter(({ match, lastUserMessageAt }) => isMatchExpired({ ...match, lastUserMessageAt }, now));
+  const due = (await silentActiveMatches(db, lte(schema.matches.expiresAt, now), schema.matches.expiresAt, EXPIRE_BATCH)).filter(({ match, lastUserMessageAt }) => isMatchExpired({ ...match, lastUserMessageAt }, now));
   // A first message sent since the read above keeps the match.
   const stillSilent = sql`not exists (select 1 from conversations as said_c where said_c.id = ${schema.matches.conversationId} and said_c.last_user_message_at is not null)`;
-  let expired = 0;
+  const expired: string[] = [];
   for (const ids of chunks(due.map(({ match }) => match.id), MAX_BOUND_IDS)) {
     const rows = await db
       .update(schema.matches)
       .set({ state: "expired" })
       .where(and(inArray(schema.matches.id, ids), eq(schema.matches.state, "active"), stillSilent))
-      .returning({ id: schema.matches.id });
-    expired += rows.length;
+      .returning({ conversationId: schema.matches.conversationId });
+    expired.push(...rows.map((row) => row.conversationId));
   }
-  return expired;
+  // Nobody wrote in these chats, so they hold only the app's own messages. Matching again starts a fresh one.
+  await purgeChats(env, expired);
+  return expired.length;
 }
 
 // D1 allows 100 bound parameters in one statement, so long ID lists go in parts.

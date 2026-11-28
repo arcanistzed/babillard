@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { getDb, schema, type Db } from "../db";
 import { blockedWith, blockedWithAmong, blocksBetween } from "../lib/blocks";
+import { emptyGroups, purgeChats } from "../lib/chatRooms";
 import { requeueAfterLeaving, savedStanceSpread } from "../lib/cohorts";
 import { avatarUrl, jobOffsets } from "../lib/config";
 import { fail, parseJson } from "../lib/http";
@@ -254,10 +255,15 @@ conversations.post("/:id/leave", async (c) => {
   await db.delete(members).where(and(eq(members.conversationId, id), eq(members.userId, user.id)));
   const stub = c.env.CHAT_ROOM.getByName(id);
   await stub.kick(user.id);
-  const [profile] = await db.select({ name: schema.profiles.displayName }).from(schema.profiles).where(eq(schema.profiles.userId, user.id));
-  await stub.postSystem(id, `${profile?.name ?? "Someone"} left the group.`, { fr: `${profile?.name ?? "Quelqu'un"} a quitté le groupe.` });
+  const lastOut = (await emptyGroups(db, [id])).length > 0;
+  if (!lastOut) {
+    const [profile] = await db.select({ name: schema.profiles.displayName }).from(schema.profiles).where(eq(schema.profiles.userId, user.id));
+    await stub.postSystem(id, `${profile?.name ?? "Someone"} left the group.`, { fr: `${profile?.name ?? "Quelqu'un"} a quitté le groupe.` });
+  }
   // Their yes stops counting now, so a meetup that needed it goes back to proposed without waiting for the sweep.
   await settleUpcomingMeetups(c.env, db, id, { waitUntil: (promise) => c.executionCtx.waitUntil(promise) });
+  // The last one out leaves nobody to read the chat, so its messages go.
+  if (lastOut) await purgeChats(c.env, [id]);
   await requeueAfterLeaving(c.env, conversation, user.id);
   return c.json({ ok: true });
 });

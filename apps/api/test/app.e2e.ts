@@ -1744,6 +1744,8 @@ describe("silent matches", () => {
     const detail = await a.get(`/conversations/${conversationId}`);
     expect(detail.expiresAt).toBeGreaterThan(Date.now());
     expect((await b.get("/conversations")).map((row: any) => row.id)).toContain(conversationId);
+    // The expired chat was cleared, so only the new match's opener is there.
+    expect(await a.get(`/conversations/${conversationId}/messages`)).toHaveLength(1);
     await a.say(conversationId, "hello again");
     await waitFor(async () => pushLog().filter((push) => push.title === "It's a match" && push.data.id === conversationId), (rows) => rows.length === 2, "second match push");
   });

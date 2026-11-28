@@ -4,6 +4,7 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { getDb, schema } from "../db";
 import { releaseUnblockedTombstones } from "../lib/blocks";
+import { purgeChats } from "../lib/chatRooms";
 import { requestLanguage } from "../lib/language";
 import { fail, parseJson } from "../lib/http";
 import { notifyAdminOfReport } from "../lib/moderation";
@@ -97,6 +98,8 @@ safety.post("/blocks/:userId", async (c) => {
     ]);
     const stub = c.env.CHAT_ROOM.getByName(match.conversationId);
     await Promise.all([stub.kick(user.id), stub.kick(blockedId)]);
+    // Neither person can open a closed chat again, so nothing in it can be reported later, and its messages can go.
+    await purgeChats(c.env, [match.conversationId]);
   }
 
   const theirs = alias(schema.conversationMembers, "theirs");
