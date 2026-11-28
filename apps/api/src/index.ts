@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { secureHeaders } from "hono/secure-headers";
+import { NONCE, secureHeaders } from "hono/secure-headers";
 import { runSweep } from "./cron";
 import admin from "./routes/admin";
 import auth from "./routes/auth";
@@ -28,7 +28,21 @@ app.onError((error, c) => {
 app.notFound(notFoundPage);
 
 // The app loads avatars natively, and cross-origin rules don't apply to it.
-const addSecureHeaders = secureHeaders({ crossOriginResourcePolicy: false });
+// The policy covers the pages the Worker renders. An inline script runs only with this request's
+// nonce, from scriptNonce in lib/page.ts. Inline styles and style attributes are allowed: pages and
+// flyers use them, and they can't run code.
+const addSecureHeaders = secureHeaders({
+  crossOriginResourcePolicy: false,
+  contentSecurityPolicy: {
+    defaultSrc: ["'self'"],
+    scriptSrc: ["'self'", NONCE],
+    styleSrc: ["'self'", "'unsafe-inline'"],
+    imgSrc: ["'self'", "data:"],
+    objectSrc: ["'none'"],
+    baseUri: ["'none'"],
+    frameAncestors: ["'none'"],
+  },
+});
 // A WebSocket upgrade response has immutable headers, so setting any would throw.
 app.use((c, next) => (c.req.header("upgrade")?.toLowerCase() === "websocket" ? next() : addSecureHeaders(c, next)));
 

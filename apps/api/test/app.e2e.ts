@@ -1574,7 +1574,12 @@ describe("meetups", () => {
     const conversationId = await match(a, b, "sleep-science");
     const meetup = await a.post(`/meetups?conversationId=${conversationId}`, proposal({ venueNote: "<script>alert(1)</script>, Room; 2\r\nX-EVIL:1\u0007" }));
 
-    const page = await (await fetch(meetup.shareUrl)).text();
+    const response = await fetch(meetup.shareUrl);
+    const page = await response.text();
+    // The page's own script carries this response's nonce, so the policy lets it run and nothing else.
+    const nonce = /<script nonce="([^"]+)">/.exec(page)?.[1];
+    expect(nonce).toBeTruthy();
+    expect(response.headers.get("content-security-policy")).toContain(`'nonce-${nonce}'`);
     expect(page).not.toContain("<script>alert(1)");
     expect(page).toContain("&lt;script&gt;");
     expect(page).not.toContain("Hidden Name");
@@ -2766,6 +2771,14 @@ describe("landing page", () => {
     expect(await english.text()).toContain("Pick a topic.");
     expect(await (await fetch(`${BASE}/fr/`)).text()).toContain('lang="fr-CA"');
     expect((await fetch(`${BASE}/healthz`)).status).toBe(200);
+  });
+
+  it("lets the landing page's inline scripts run under its policy", async () => {
+    const response = await fetch(`${BASE}/`);
+    const policy = response.headers.get("content-security-policy") ?? "";
+    const scripts = [...(await response.text()).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]!);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const script of scripts) expect(policy).toContain(`'sha256-${createHash("sha256").update(script).digest("base64")}'`);
   });
 });
 

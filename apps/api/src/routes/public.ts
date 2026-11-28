@@ -8,7 +8,7 @@ import { isDevMode } from "../lib/config";
 import { buildIcs } from "../lib/ics";
 import { localizeTopic, requestLanguage, venueNames } from "../lib/language";
 import { flyer } from "../lib/flyer";
-import { appLink, legalTabs, page } from "../lib/page";
+import { appLink, legalTabs, page, scriptNonce } from "../lib/page";
 import type { AppEnv } from "../types";
 
 const ANDROID_APK_KEY = "releases/babillard.apk";
@@ -368,7 +368,7 @@ publicRoutes.get("/m/:file", async (c) => {
               <p>${fr ? "Pour trouver d'autres groupes près de chez vous, obtenez Babillard." : "To find more groups near you, get Babillard."}</p>
               ${getApp(language)}`
           : ""}</div></div>
-        <script>
+        <script nonce="${scriptNonce(c)}">
           // The server doesn't know the reader's time zone, but their browser does.
           for (const el of document.querySelectorAll("time[data-local]")) el.textContent = new Date(el.getAttribute("datetime")).toLocaleString(document.documentElement.lang, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
         </script>`,
