@@ -12,7 +12,7 @@ export const LEGAL_PATHS: Record<LegalPage, Record<Language, string>> = {
 
 const privacyEn = `# Privacy policy
 
-Last updated: November 18, 2026
+Last updated: November 28, 2026
 
 Babillard helps people find others nearby who want to talk about the same topics, then meet in person. In this policy, "we" means the operator of Babillard, named in our Terms of use. We're based in Canada. Our privacy officer is responsible for how we handle your information. Questions and requests go to privacy@babillard.app.
 
@@ -24,7 +24,9 @@ Babillard helps people find others nearby who want to talk about the same topics
 
 **Device details.** A push notification token if you allow notifications, and your phone's public encryption key. Your IP address reaches our host with every request, and we use it to slow down abuse of sign-in. Our host keeps request logs, including IP addresses, for up to a week.
 
-**Crash reports.** If the app crashes it sends the error message, the technical trace, your platform, and the app version. These reports carry no account ID or name, and we delete them after 30 days. An error message could in rare cases contain text from the screen you were on.
+**Usage records.** On each day you use the app, we note the date, your account ID, your platform (Android or iPhone), and the app version. From these and the records above, we count totals such as how many people use the app each day, how many come back in the weeks after signing up, how many messages are sent, and which app versions are in use, so we can see whether Babillard is working and what to improve. We count messages without reading them or noting who sent them. These records stay in our own database. We use no third-party analytics in the app, no advertising ID, and no IP address for them, and we don't share or sell them. We keep each day's record for 400 days, or until you delete your account. After that, only totals that don't identify anyone remain.
+
+**Crash reports.** If the app crashes it sends the error message, the technical trace, which kind of screen you were on (not what was on it), your platform, your phone's model and Android version, and the app version and update. These reports carry no account ID or name, and we delete them after 30 days. An error message could in rare cases contain text from the screen you were on. When our server hits an unexpected error, it keeps the error and the kind of request, also without an account ID, for 30 days.
 
 **Website visits.** Pages on babillard.app load Cloudflare Web Analytics, which records the page you visited, the page that linked to it, your browser, operating system and device type, your country, and how long the page took to load. It doesn't set cookies, and we only see totals.
 
@@ -48,7 +50,7 @@ People in a chat with you can see your messages and profile. Anyone with a meetu
 
 ## How we use it
 
-We use your information to sign you in, show you topics and people, form matches and groups, deliver messages, remind you about meetups, keep people safe, and fix problems. Your date of birth confirms you're 18 or older and gives the age shown on your profile. If you set the ages you want to meet, we only suggest people in that range whose own range includes you, and we lean toward similar ages when forming groups. When a group forms around a question and everyone in it who answered gave the same answer, we swap its newest member for someone waiting who answered differently, if there is one. We don't sell your information and we don't show ads.
+We use your information to sign you in, show you topics and people, form matches and groups, deliver messages, remind you about meetups, keep people safe, fix problems, and count how the app is used. Your date of birth confirms you're 18 or older and gives the age shown on your profile. If you set the ages you want to meet, we only suggest people in that range whose own range includes you, and we lean toward similar ages when forming groups. When a group forms around a question and everyone in it who answered gave the same answer, we swap its newest member for someone waiting who answered differently, if there is one. We don't sell your information and we don't show ads.
 
 ## How we choose what you see
 
@@ -85,7 +87,8 @@ These companies may process information outside Canada, including in the United 
 
 - Sign-in codes: up to one day.
 - Signed-in sessions: 90 days from sign-in, or until you sign out.
-- Crash reports: 30 days.
+- Crash reports and server error records: 30 days.
+- Usage records: 400 days. Daily totals that don't identify anyone are kept longer.
 - The iPhone waitlist: until we've sent the email saying the iPhone app is ready, and two years at most. Write to info@babillard.app to be removed sooner.
 - Reports, including any messages shared with them, and moderation history: two years after the case closes.
 - A banned person's email address: for as long as the ban lasts, so they can't sign up again.
@@ -94,7 +97,7 @@ These companies may process information outside Canada, including in the United 
 
 ## Deleting your account
 
-Go to You, then Delete account. That removes your email address, date of birth, profile, photo, swipes, your place on waiting lists for groups, messages, meetup answers, invites and takeaways, the blocks you made, and notification tokens. A record with an ID and no name, profile or contact details stays behind so that other people's conversations keep working. If someone blocked you, that record also keeps their block and the email code described above. Our host's backups can hold deleted data for up to 30 days, and we can't reach screenshots or anything else people saved.
+Go to You, then Delete account. That removes your email address, date of birth, profile, photo, swipes, your place on waiting lists for groups, messages, meetup answers, invites and takeaways, the blocks you made, notification tokens, and usage records. A record with an ID and no name, profile or contact details stays behind so that other people's conversations keep working. If someone blocked you, that record also keeps their block and the email code described above. Our host's backups can hold deleted data for up to 30 days, and we can't reach screenshots or anything else people saved.
 
 Reports made about you stay for the period above, so that deleting an account can't erase a safety record.
 
@@ -214,7 +217,7 @@ Safety concerns, including anything involving a child: safety@babillard.app. Hel
 
 const privacyFr = `# Politique de confidentialité
 
-Dernière mise à jour: 18 novembre 2026
+Dernière mise à jour: 28 novembre 2026
 
 Babillard aide les gens à trouver des personnes près de chez eux qui veulent parler des mêmes sujets, puis à se rencontrer en personne. Dans cette politique, « nous » désigne l'exploitant de Babillard, nommé dans nos Conditions d'utilisation. Nous sommes établis au Canada. Notre responsable de la protection des renseignements personnels répond de la façon dont nous traitons vos renseignements. Adressez vos questions et demandes à privacy@babillard.app.
 
@@ -226,7 +229,9 @@ Babillard aide les gens à trouver des personnes près de chez eux qui veulent p
 
 **Renseignements sur l'appareil.** Un jeton de notification si vous autorisez les notifications, et la clé publique de chiffrement de votre téléphone. Votre adresse IP parvient à notre hébergeur à chaque requête, et nous l'utilisons pour limiter les abus à la connexion. Notre hébergeur conserve les journaux de requêtes, y compris les adresses IP, jusqu'à une semaine.
 
-**Rapports de plantage.** Si l'application plante, elle envoie le message d'erreur, la trace technique, votre plateforme et la version de l'application. Ces rapports ne contiennent ni identifiant de compte ni nom, et nous les supprimons après 30 jours. Dans de rares cas, un message d'erreur pourrait contenir du texte de l'écran affiché.
+**Données d'utilisation.** Chaque jour où vous utilisez l'application, nous notons la date, votre identifiant de compte, votre plateforme (Android ou iPhone) et la version de l'application. À partir de ces données et de celles décrites plus haut, nous comptons des totaux, comme le nombre de personnes qui utilisent l'application chaque jour, combien reviennent dans les semaines suivant leur inscription, combien de messages sont envoyés et quelles versions de l'application sont utilisées, pour voir si Babillard fonctionne et ce qu'il faut améliorer. Nous comptons les messages sans les lire ni noter qui les envoie. Ces données restent dans notre propre base de données. Nous n'utilisons dans l'application aucun service d'analyse tiers, aucun identifiant publicitaire et aucune adresse IP pour elles, et nous ne les communiquons ni ne les vendons. Nous conservons la donnée de chaque jour pendant 400 jours, ou jusqu'à la suppression de votre compte. Ensuite, il ne reste que des totaux qui ne permettent d'identifier personne.
+
+**Rapports de plantage.** Si l'application plante, elle envoie le message d'erreur, la trace technique, le type d'écran affiché (pas son contenu), votre plateforme, le modèle et la version d'Android de votre téléphone, ainsi que la version et la mise à jour de l'application. Ces rapports ne contiennent ni identifiant de compte ni nom, et nous les supprimons après 30 jours. Dans de rares cas, un message d'erreur pourrait contenir du texte de l'écran affiché. Quand notre serveur rencontre une erreur imprévue, il conserve l'erreur et le type de requête, aussi sans identifiant de compte, pendant 30 jours.
 
 **Visites du site.** Les pages de babillard.app chargent Cloudflare Web Analytics, qui enregistre la page visitée, la page qui y menait, votre navigateur, votre système d'exploitation, votre type d'appareil, votre pays et le temps de chargement de la page. Ce service ne dépose pas de témoins, et nous n'en voyons que des totaux.
 
@@ -250,7 +255,7 @@ Les personnes d'une conversation peuvent voir vos messages et votre profil. Tout
 
 ## Comment nous les utilisons
 
-Nous utilisons vos renseignements pour vous connecter, vous montrer des sujets et des personnes, former des jumelages et des groupes, livrer les messages, vous rappeler les rencontres, assurer la sécurité et corriger les problèmes. Votre date de naissance confirme que vous avez 18 ans ou plus et donne l'âge affiché sur votre profil. Si vous indiquez les âges des personnes que vous voulez rencontrer, nous ne vous suggérons que des personnes dans cette tranche dont la propre tranche vous inclut, et nous privilégions des âges semblables pour former les groupes. Quand un groupe se forme autour d'une question et que tous ses membres qui ont répondu ont donné la même réponse, nous remplaçons son membre le plus récent par une personne en attente qui a répondu autrement, s'il y en a une. Nous ne vendons pas vos renseignements et nous n'affichons pas de publicité.
+Nous utilisons vos renseignements pour vous connecter, vous montrer des sujets et des personnes, former des jumelages et des groupes, livrer les messages, vous rappeler les rencontres, assurer la sécurité, corriger les problèmes et mesurer l'utilisation de l'application. Votre date de naissance confirme que vous avez 18 ans ou plus et donne l'âge affiché sur votre profil. Si vous indiquez les âges des personnes que vous voulez rencontrer, nous ne vous suggérons que des personnes dans cette tranche dont la propre tranche vous inclut, et nous privilégions des âges semblables pour former les groupes. Quand un groupe se forme autour d'une question et que tous ses membres qui ont répondu ont donné la même réponse, nous remplaçons son membre le plus récent par une personne en attente qui a répondu autrement, s'il y en a une. Nous ne vendons pas vos renseignements et nous n'affichons pas de publicité.
 
 ## Comment nous choisissons ce que vous voyez
 
@@ -287,7 +292,8 @@ Ces entreprises peuvent traiter des renseignements à l'extérieur du Canada, y 
 
 - Codes de connexion: jusqu'à un jour.
 - Sessions: 90 jours après la connexion, ou jusqu'à la déconnexion.
-- Rapports de plantage: 30 jours.
+- Rapports de plantage et erreurs du serveur: 30 jours.
+- Données d'utilisation: 400 jours. Les totaux quotidiens qui ne permettent d'identifier personne sont conservés plus longtemps.
 - Liste d'attente iPhone: jusqu'à l'envoi du courriel annonçant l'application iPhone, et deux ans au plus. Écrivez à info@babillard.app pour retirer votre adresse plus tôt.
 - Signalements, y compris les messages transmis, et historique de modération: deux ans après la fermeture du dossier.
 - Adresse courriel d'une personne bannie: tant que dure le bannissement, pour l'empêcher de se réinscrire.
@@ -296,7 +302,7 @@ Ces entreprises peuvent traiter des renseignements à l'extérieur du Canada, y 
 
 ## Supprimer votre compte
 
-Allez à Vous, puis Supprimer le compte. Cela retire votre adresse courriel, votre date de naissance, votre profil, votre photo, vos glissements, votre place sur les listes d'attente des groupes, vos messages, vos réponses, invitations et phrases à retenir liées aux rencontres, les blocages que vous avez faits et vos jetons de notification. Un dossier avec un identifiant, sans nom, profil ni coordonnées, subsiste pour que les conversations des autres continuent de fonctionner. Si quelqu'un vous a bloqué, ce dossier garde aussi son blocage et le code tiré de votre courriel décrit plus haut. Les sauvegardes de notre hébergeur peuvent contenir des données supprimées jusqu'à 30 jours, et nous n'avons pas accès aux captures d'écran ni à ce que d'autres ont enregistré.
+Allez à Vous, puis Supprimer le compte. Cela retire votre adresse courriel, votre date de naissance, votre profil, votre photo, vos glissements, votre place sur les listes d'attente des groupes, vos messages, vos réponses, invitations et phrases à retenir liées aux rencontres, les blocages que vous avez faits, vos jetons de notification et vos données d'utilisation. Un dossier avec un identifiant, sans nom, profil ni coordonnées, subsiste pour que les conversations des autres continuent de fonctionner. Si quelqu'un vous a bloqué, ce dossier garde aussi son blocage et le code tiré de votre courriel décrit plus haut. Les sauvegardes de notre hébergeur peuvent contenir des données supprimées jusqu'à 30 jours, et nous n'avons pas accès aux captures d'écran ni à ce que d'autres ont enregistré.
 
 Les signalements vous concernant sont conservés pendant la période indiquée ci-dessus, afin que la suppression d'un compte n'efface pas un dossier de sécurité.
 
