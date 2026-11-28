@@ -1087,6 +1087,24 @@ describe("moving city", () => {
     // Toronto's row and its group roster. Nothing left in Boston.
     expect(cohortRowsFor(mover.id)).toBe(2);
   });
+
+  it("moves more topics than the request does, and the sweep moves the rest", async () => {
+    // In ID order, which is the order a move takes. The last two are past what the request itself moves.
+    const topicIds = ["aging-and-longevity-science", "ai-safety-and-governance", "algorithms-and-complexity", "alternative-schools", "ancient-philosophy", "animal-cognition", "architecture-and-the-built-environment", "astronomy-for-amateurs", "astrophysics-and-cosmology", "batteries-and-the-materials-they-need"];
+    const mover = await person("chicago-il-us");
+    for (const topicId of topicIds) await mover.post(`/deck/topics/${topicId}/swipe`, { direction: "right" });
+    expect(cohortRowsFor(mover.id)).toBe(topicIds.length);
+    await mover.put("/me/location", { cityId: "seattle-wa-us", campusId: null });
+    await sleep(1500);
+    await sweep();
+
+    const locals = await Promise.all(Array.from({ length: 2 }, () => person("seattle-wa-us")));
+    let groupId: string | null = null;
+    for (const client of locals) groupId = (await client.post(`/deck/topics/${topicIds.at(-1)}/swipe`, { direction: "right" })).groupConversationId ?? groupId;
+    expect((await mover.get(`/conversations/${groupId}`)).members).toHaveLength(3);
+    // Seattle's rows and one group roster. Nothing left in Chicago.
+    expect(cohortRowsFor(mover.id)).toBe(topicIds.length + 1);
+  });
 });
 
 describe("deleted accounts in cohorts", () => {

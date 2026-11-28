@@ -19,9 +19,9 @@ export { cohortName };
 /** Adds someone to a topic's cohort. Returns the group conversation they landed in, if any. */
 export async function joinCohort(
   env: Env,
-  args: { userId: string; cityId: string; topic: { id: string; kind: "interest" | "question"; title: string; fr?: { title: string } | null }; stance: "for" | "against" | "unsure" | null },
+  args: { userId: string; cityId: string; cityName?: string; topic: { id: string; kind: "interest" | "question"; title: string; fr?: { title: string } | null }; stance: "for" | "against" | "unsure" | null },
 ): Promise<string | null> {
-  const [city] = await getDb(env).select({ name: schema.localities.name }).from(schema.localities).where(eq(schema.localities.id, args.cityId));
+  const [city] = args.cityName ? [{ name: args.cityName }] : await getDb(env).select({ name: schema.localities.name }).from(schema.localities).where(eq(schema.localities.id, args.cityId));
   return env.COHORT.getByName(cohortName(args.topic.id, args.cityId)).join({
     userId: args.userId,
     stance: args.stance,

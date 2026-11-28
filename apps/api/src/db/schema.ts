@@ -324,6 +324,25 @@ export const clientErrors = sqliteTable(
   (t) => [index("client_errors_created_idx").on(t.createdAt)],
 );
 
+/**
+ * A city change whose waiting lists are still being moved. Each topic takes a few Durable Object calls, so the request
+ * that changed the city moves only the first few, and the cron sweep moves the rest in topic order.
+ */
+export const cohortMoves = sqliteTable(
+  "cohort_moves",
+  {
+    userId: text("user_id").primaryKey(),
+    /** Cities whose waiting lists this person still has to leave: the one they moved from, and any before it not yet left. */
+    fromCityIds: text("from_city_ids", { mode: "json" }).$type<string[]>().notNull(),
+    /** Topics with IDs up to this one are done. */
+    afterTopicId: text("after_topic_id").notNull().default(""),
+    /** When the city last changed. A newer change starts the move over, and work on the older one stops. */
+    startedAt: integer("started_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("cohort_moves_updated_idx").on(t.updatedAt)],
+);
+
 /** A phone's public key. The private half never leaves the phone. */
 export const deviceKeys = sqliteTable(
   "device_keys",

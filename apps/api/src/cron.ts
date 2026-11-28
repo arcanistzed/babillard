@@ -1,5 +1,6 @@
 import { GROUP_MEETUP_CONFIRM_YES, MEETUP_REPEAT_MS, isCheckinDue, isMatchExpired, isNudgeDue, isProposalStale, isReminderDue, pickBilingualOpener } from "@babillard/shared";
 import { deleteAccount } from "./lib/accounts";
+import { continueCohortMoves } from "./lib/cohortMoves";
 import { sendEmail } from "./lib/email";
 import { releaseExpiredPairs } from "./lib/matches";
 import { settleMeetup, withoutBlocksWithAny } from "./lib/meetupState";
@@ -16,7 +17,7 @@ const SWEEP_BATCH = 200;
 /** Every time-based job lives here. Each step claims a row before notifying, so a retry cannot double-send. */
 export async function runSweep(env: Env, now = Date.now()): Promise<void> {
   const db = getDb(env);
-  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts };
+  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts, continueCohortMoves };
   for (const [name, job] of Object.entries(jobs)) {
     try {
       const handled = await job(env, db, now);
