@@ -2,10 +2,11 @@ import { REPORT_REASONS, type BlockResult, type ChatMessage, type ReportReason, 
 import { useQueryClient } from "@tanstack/react-query";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { Alert, Linking, StyleSheet, View } from "react-native";
 import { api, friendlyError } from "@/api";
 import { useAuth } from "@/auth";
 import { readingKeys, readMessage } from "@/e2ee";
+import { openLegalPage } from "@/legal";
 import { useTheme } from "@/theme";
 import { Button, Chip, ChipRow, ErrorText, Field, FormScreen, T } from "@/ui";
 import { t } from "@/i18n";
@@ -82,6 +83,13 @@ export default function Report() {
             <Chip key={value} role="radio" label={REASON_LABELS[value]} selected={reason === value} onPress={() => setReason(value)} />
           ))}
         </ChipRow>
+        {reason === "safety" ? (
+          <View style={styles.danger} accessibilityLiveRegion="polite">
+            <T variant="bodyBold">{t("In danger now? Call 911.", "En danger maintenant? Appelez le 911.")}</T>
+            <Button label={t("Call 911", "Appeler le 911")} kind="danger" onPress={() => void Linking.openURL("tel:911")} />
+            <Button label={t("Safety tips", "Conseils de sécurité")} kind="quiet" onPress={() => openLegalPage("safety")} />
+          </View>
+        ) : null}
         <Field label={t("Anything else we should know?", "Autre chose à nous dire?")} value={note} onChangeText={setNote} multiline maxLength={1000} style={styles.note} />
         <Chip role="checkbox" label={t(`Also block ${params.name}`, `Bloquer aussi ${params.name}`)} selected={alsoBlock} onPress={() => setAlsoBlock(!alsoBlock)} />
         {error ? <ErrorText>{error}</ErrorText> : null}
@@ -192,6 +200,7 @@ function Done({ name, reported, blocked, sharedGroups }: { name: string; reporte
 }
 
 const styles = StyleSheet.create({
+  danger: { gap: 8 },
   note: { minHeight: 88, textAlignVertical: "top" },
   groups: { gap: 10 },
   group: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth },

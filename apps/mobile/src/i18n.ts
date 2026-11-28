@@ -2,8 +2,11 @@ import type { Field, FieldGroupId, LookingFor, Role, VenueKind } from "@babillar
 import { FIELD_LABELS, LOOKING_FOR_LABELS, ROLE_LABELS, VENUE_LABELS } from "@babillard/shared";
 
 /** The app follows the phone's language: French if it's set to French, English otherwise. */
-export const isFrench = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("fr");
+const deviceLocale = Intl.DateTimeFormat().resolvedOptions().locale;
+export const isFrench = deviceLocale.toLowerCase().startsWith("fr");
 export const languageTag = isFrench ? "fr" : "en";
+/** Dates and times in the app's language, keeping the phone's region (fr-CA, en-GB) when it matches. */
+export const dateLocale = deviceLocale.toLowerCase().startsWith(languageTag) ? deviceLocale : languageTag;
 
 export function t(english: string, french: string): string {
   return isFrench ? french : english;

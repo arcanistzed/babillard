@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { api, friendlyError } from "@/api";
 import { Button, Chip, ChipRow, ErrorText, Field, FormScreen, T } from "@/ui";
-import { slotLabel, t, venueLabel } from "@/i18n";
+import { dateLocale, slotLabel, t, venueLabel } from "@/i18n";
 
 const REPEAT_LABELS: Record<MeetupRepeat, string> = {
   none: t("Once", "Une fois"),
@@ -74,7 +74,7 @@ export default function NewMeetup() {
                   <Chip
                     role="radio"
                     key={day.getTime()}
-                    label={day.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+                    label={day.toLocaleDateString(dateLocale, { weekday: "short", month: "short", day: "numeric" })}
                     selected={index === dayIndex}
                     onPress={() => {
                       setDayIndex(index);
@@ -86,7 +86,7 @@ export default function NewMeetup() {
               {times.length ? (
                 <ScrollView horizontal persistentScrollbar accessibilityRole="radiogroup" contentContainerStyle={styles.chipLine}>
                   {times.map((time) => (
-                    <Chip role="radio" key={time.getTime()} label={time.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} selected={time.getTime() === customTime?.getTime()} onPress={() => setCustomTime(time)} />
+                    <Chip role="radio" key={time.getTime()} label={time.toLocaleTimeString(dateLocale, { hour: "numeric", minute: "2-digit" })} selected={time.getTime() === customTime?.getTime()} onPress={() => setCustomTime(time)} />
                   ))}
                 </ScrollView>
               ) : (
