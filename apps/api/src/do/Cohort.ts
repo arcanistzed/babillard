@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { GROUP_MAX_SIZE, ageOn, canJoin, formGroups, groupStanceSpread, sizeBounds, topicPhrase, type Lean, type Stance, type Waiter } from "@babillard/shared";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { blocksBetween, blockedWith } from "../lib/blocks";
 import { isDevMode } from "../lib/config";
@@ -34,6 +34,8 @@ interface GroupRow extends Record<string, SqlStorageValue> {
 
 // Also keeps each D1 lookup under its limit of bound parameters.
 const MAX_WAITERS_CHECKED = 90;
+/** How many pages of the waiting list one join reads looking for people who can be grouped. */
+const MAX_WAITER_PAGES = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -283,38 +285,53 @@ export class Cohort extends DurableObject<Env> {
     return newest.id;
   }
 
+  /**
+   * The longest-waiting people who can be grouped now, up to MAX_WAITERS_CHECKED. People who can't be are passed over,
+   * so they never hold the front of the list: deleted accounts and people who moved to another city are taken off it,
+   * and banned people stay, in case of an unban, while the search reads on past them a few pages at most.
+   */
+  private async eligibleWaiters(cityId: string): Promise<Waiter[]> {
+    const sqlite = this.ctx.storage.sql;
+    const db = getDb(this.env);
+    const waiting: Waiter[] = [];
+    let after: [number, string] = [-1, ""];
+    for (let page = 0; page < MAX_WAITER_PAGES && waiting.length < MAX_WAITERS_CHECKED; page += 1) {
+      const rows = sqlite
+        .exec<MemberRow>(
+          "SELECT * FROM members WHERE group_id IS NULL AND (joined_at, user_id) > (?, ?) ORDER BY joined_at, user_id LIMIT ?",
+          ...after,
+          MAX_WAITERS_CHECKED - waiting.length,
+        )
+        .toArray();
+      if (rows.length === 0) break;
+      const last = rows[rows.length - 1]!;
+      after = [last.joined_at, last.user_id];
+
+      const accounts = await db
+        .select({ id: schema.users.id, status: schema.users.status, cityId: schema.users.cityId, onboardedAt: schema.users.onboardedAt, dob: schema.users.dob, groupSize: schema.profiles.groupSize })
+        .from(schema.users)
+        .leftJoin(schema.profiles, eq(schema.profiles.userId, schema.users.id))
+        .where(inArray(schema.users.id, rows.map((row) => row.user_id)));
+      const people = new Map(accounts.map((row) => [row.id, row]));
+      const gone = rows.filter((row) => (people.get(row.user_id)?.status ?? "deleted") === "deleted").map((row) => row.user_id);
+      if (gone.length) this.forgetNow(gone);
+      for (const row of rows) {
+        const person = people.get(row.user_id);
+        if (!person || person.status !== "active" || person.onboardedAt === null) continue;
+        if (person.cityId !== cityId) {
+          sqlite.exec("DELETE FROM members WHERE user_id = ? AND group_id IS NULL", row.user_id);
+          continue;
+        }
+        waiting.push({ userId: row.user_id, stance: row.stance as Stance | null, joinedAt: row.joined_at, age: person.dob ? ageOn(person.dob) : null, groupSize: person.groupSize ?? "any" });
+      }
+    }
+    return waiting;
+  }
+
   private async tryFormGroup(input: CohortJoin): Promise<string | null> {
     const sqlite = this.ctx.storage.sql;
-    const waitingRows = sqlite
-      .exec<MemberRow>("SELECT * FROM members WHERE group_id IS NULL ORDER BY joined_at ASC LIMIT ?", MAX_WAITERS_CHECKED)
-      .toArray();
-
     const db = getDb(this.env);
-    const eligible = await db
-      .select({ id: schema.users.id, dob: schema.users.dob, groupSize: schema.profiles.groupSize })
-      .from(schema.users)
-      .leftJoin(schema.profiles, eq(schema.profiles.userId, schema.users.id))
-      .where(
-        and(
-          inArray(schema.users.id, waitingRows.map((row) => row.user_id)),
-          eq(schema.users.status, "active"),
-          eq(schema.users.cityId, input.cityId),
-          isNotNull(schema.users.onboardedAt),
-        ),
-      );
-    const people = new Map(eligible.map((row) => [row.id, row]));
-    const waiting: Waiter[] = waitingRows
-      .filter((row) => people.has(row.user_id))
-      .map((row) => {
-        const person = people.get(row.user_id)!;
-        return {
-          userId: row.user_id,
-          stance: row.stance as Stance | null,
-          joinedAt: row.joined_at,
-          age: person.dob ? ageOn(person.dob) : null,
-          groupSize: person.groupSize ?? "any",
-        };
-      });
+    const waiting = await this.eligibleWaiters(input.cityId);
 
     const blocks = await blocksBetween(db, waiting.map((waiter) => waiter.userId));
     const memberIds = formGroups({ waiting, topicKind: input.topicKind, blocks });

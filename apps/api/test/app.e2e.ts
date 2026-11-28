@@ -3,11 +3,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NEWCOMER_SWIPES, ageOn } from "@babillard/shared";
+import { LEGAL_VERSION, NEWCOMER_SWIPES, ageOn } from "@babillard/shared";
 import { describe, expect, it } from "vitest";
 import { ApiError, Client, createPerson, type PersonSeed } from "../scripts/api-client.ts";
 import { canLinkInEmail, loginEmailContent } from "../src/lib/loginEmailContent.ts";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { generateDeviceKey, nearestCity, openMessage, sealMessage, searchCities, type Locality } from "@babillard/shared";
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -883,6 +883,32 @@ describe("automatic groups", () => {
     expect(results[11].groupConversationId).toBe(secondGroup);
     expect((await people[8]!.get(`/conversations/${secondGroup}`)).members).toHaveLength(4);
   });
+
+  it("forms a group behind more than a page of banned people at the front of the waiting list", async () => {
+    const topicId = "bilingualism-and-the-brain";
+    const crowd = Array.from({ length: 92 }, (_, i) => ({ id: `crowd_u${i}`, token: `crowd-token-${i}-${randomBytes(8).toString("hex")}` }));
+    const now = Date.now();
+    const values = (rows: string[]) => rows.join(", ");
+    // Written straight to the database, since signing up 92 people through the API takes too long.
+    d1(
+      `INSERT INTO users (id, email, dob, city_id, status, onboarded_at, terms_version, terms_accepted_at, last_active_at, created_at) VALUES ${values(crowd.map((p) => `('${p.id}', '${p.id}@example.test', '1995-01-01', 'denver-co-us', 'active', ${now}, '${LEGAL_VERSION}', ${now}, ${now}, ${now})`))}; ` +
+        `INSERT INTO profiles (user_id, display_name, role, fields, looking_for) VALUES ${values(crowd.map((p) => `('${p.id}', 'Crowd', 'grad', '["economics"]', '["learning"]')`))}; ` +
+        `INSERT INTO sessions (id, user_id, expires_at) VALUES ${values(crowd.map((p) => `('${createHash("sha256").update(p.token).digest("hex")}', '${p.id}', ${now + 86_400_000})`))}; ` +
+        // Everyone in the crowd blocks everyone else in it, so they wait without forming groups of their own.
+        `INSERT INTO blocks (blocker_id, blocked_id, created_at) SELECT a.id, b.id, ${now} FROM users a JOIN users b ON a.id < b.id WHERE a.id LIKE 'crowd_u%' AND b.id LIKE 'crowd_u%'`,
+    );
+    for (const p of crowd) {
+      const response = await fetch(`${BASE}/deck/topics/${topicId}/swipe`, { method: "POST", headers: { authorization: `Bearer ${p.token}`, "content-type": "application/json" }, body: JSON.stringify({ direction: "right" }) });
+      expect(response.status).toBe(200);
+    }
+    d1("UPDATE users SET status = 'banned' WHERE id LIKE 'crowd_u%'; DELETE FROM blocks WHERE blocker_id LIKE 'crowd_u%'");
+
+    const locals = await Promise.all(Array.from({ length: 3 }, () => person("denver-co-us")));
+    let groupId: string | null = null;
+    for (const client of locals) groupId = (await client.post(`/deck/topics/${topicId}/swipe`, { direction: "right" })).groupConversationId ?? groupId;
+    expect(groupId).not.toBeNull();
+    expect((await locals[0]!.get(`/conversations/${groupId}`)).members).toHaveLength(3);
+  }, 240_000);
 
   it("keeps cities apart", async () => {
     const topicId = "science-fiction-as-philosophy";
