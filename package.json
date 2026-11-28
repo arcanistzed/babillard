@@ -6,7 +6,7 @@
   "scripts": {
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
-    "lint": "eslint apps/api packages/shared && pnpm --filter @babillard/mobile lint"
+    "lint": "eslint apps/api apps/site packages/shared && pnpm --filter @babillard/mobile lint"
   },
   "devDependencies": {
     "eslint": "^9.39.5",

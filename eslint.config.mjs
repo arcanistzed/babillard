@@ -1,4 +1,4 @@
-// Covers the API and shared rules. The app has its own config, built on Expo's.
+// Covers the API, the site and shared rules. The app has its own config, built on Expo's.
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
