@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { sendMessageSchema, type ChatMessage, type Envelope, type ServerSocketEvent } from "@babillard/shared";
+import { MESSAGE_PAGE_SIZE, sendMessageSchema, type ChatMessage, type Envelope, type ServerSocketEvent } from "@babillard/shared";
 import { and, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { blockedWith, blockedWithAmong } from "../lib/blocks";
@@ -9,6 +9,9 @@ import { sendPush } from "../lib/push";
 interface SocketAttachment {
   userId: string;
   conversationId: string;
+  /** When the socket opened, and when it last sent a message. Sockets opened before these existed lack them. */
+  openedAt?: number;
+  lastMessageAt?: number;
 }
 
 interface MessageRow extends Record<string, SqlStorageValue> {
@@ -28,7 +31,9 @@ interface MessageRow extends Record<string, SqlStorageValue> {
 export class SendRejected extends Error {}
 
 const PREVIEW_LENGTH = 120;
-const HISTORY_LIMIT = 50;
+const HISTORY_LIMIT = MESSAGE_PAGE_SIZE;
+/** Phones send "ping" about every 25 seconds. A socket silent for longer than this is probably a dead connection. */
+const STALE_SOCKET_MS = 60_000;
 /** Takes a JSON array of people to leave out: their messages, and app messages about something they did. */
 const VISIBLE = "(coalesce(sender_id, actor_id) IS NULL OR coalesce(sender_id, actor_id) NOT IN (SELECT value FROM json_each(?)))";
 
@@ -53,6 +58,8 @@ function toMessage(row: MessageRow): ChatMessage {
 export class ChatRoom extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    // Answers phones' heartbeats without waking the object, and records when each socket last pinged.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS messages (
@@ -95,12 +102,14 @@ export class ChatRoom extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server, [userId]);
-    server.serializeAttachment({ userId, conversationId } satisfies SocketAttachment);
+    server.serializeAttachment({ userId, conversationId, openedAt: Date.now() } satisfies SocketAttachment);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   override async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): Promise<void> {
-    const { userId, conversationId } = socket.deserializeAttachment() as SocketAttachment;
+    const attachment = socket.deserializeAttachment() as SocketAttachment;
+    const { userId, conversationId } = attachment;
+    socket.serializeAttachment({ ...attachment, lastMessageAt: Date.now() } satisfies SocketAttachment);
     let clientId: string | undefined;
     try {
       const payload: unknown = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
@@ -125,10 +134,8 @@ export class ChatRoom extends DurableObject<Env> {
 
   async postUserMessage(conversationId: string, senderId: string, envelope: Envelope, clientId?: string): Promise<ChatMessage> {
     if (clientId) {
-      const existing = this.ctx.storage.sql
-        .exec<MessageRow>("SELECT * FROM messages WHERE sender_id = ? AND client_id = ?", senderId, clientId)
-        .toArray()[0];
-      if (existing) return toMessage(existing);
+      const existing = this.byClientId(senderId, clientId);
+      if (existing) return existing;
     }
 
     const db = getDb(this.env);
@@ -158,11 +165,21 @@ export class ChatRoom extends DurableObject<Env> {
     const otherIds = members.filter((member) => member.userId !== senderId).map((member) => member.userId);
     const hiddenFrom = [...(await blockedWithAmong(db, senderId, otherIds))];
 
-    const message = this.insert({ senderId, body: JSON.stringify(envelope), kind: "text", meetupId: null, clientId: clientId ?? null });
+    // The socket and the HTTP fallback can both get this far with the same clientId while the D1 reads above are in flight.
+    // The unique index stops the second one, which then gets the first one's message back.
+    let message: ChatMessage;
+    try {
+      message = this.insert({ senderId, body: JSON.stringify(envelope), kind: "text", meetupId: null, clientId: clientId ?? null });
+    } catch (error) {
+      const existing = clientId ? this.byClientId(senderId, clientId) : undefined;
+      if (existing) return existing;
+      throw error;
+    }
     this.broadcast({ type: "message", message }, new Set(hiddenFrom));
 
     const now = message.createdAt;
-    await db.batch([
+    // The message is stored and delivered by now, so a failure here only leaves the inbox behind.
+    await this.updateInbox(conversationId, message.id, () => db.batch([
       db
         .update(schema.conversations)
         .set({
@@ -184,7 +201,7 @@ export class ChatRoom extends DurableObject<Env> {
             hiddenFrom.length ? notInArray(schema.conversationMembers.userId, hiddenFrom) : undefined,
           ),
         ),
-    ]);
+    ]));
 
     const connected = this.connectedUserIds();
     const recipients = members
@@ -226,11 +243,12 @@ export class ChatRoom extends DurableObject<Env> {
    *
    * Most app messages don't count as unread. `unread` makes one count, for everyone except `unreadExcept`, usually whoever
    * caused it, and anyone it's hidden from. The first message in a chat always counts, since it announces a new match or group.
+   * `onlyIfFirst` posts nothing if the chat already has a message, and returns that one, so a retried announcement isn't posted twice.
    */
   async postSystem(
     conversationId: string,
     body: string,
-    options: { fr?: string; kind?: "system" | "meetup"; meetupId?: string; actorId?: string; unread?: boolean; unreadExcept?: (string | null | undefined)[] } = {},
+    options: { fr?: string; kind?: "system" | "meetup"; meetupId?: string; actorId?: string; unread?: boolean; unreadExcept?: (string | null | undefined)[]; onlyIfFirst?: boolean } = {},
   ): Promise<ChatMessage> {
     const db = getDb(this.env);
     let actorId = options.actorId ?? null;
@@ -238,12 +256,14 @@ export class ChatRoom extends DurableObject<Env> {
       const [meetup] = await db.select({ proposedBy: schema.meetups.proposedBy }).from(schema.meetups).where(eq(schema.meetups.id, options.meetupId));
       actorId = meetup?.proposedBy ?? null;
     }
-    const first = this.ctx.storage.sql.exec("SELECT 1 FROM messages LIMIT 1").toArray().length === 0;
+    const earliest = this.ctx.storage.sql.exec<MessageRow>("SELECT * FROM messages ORDER BY seq LIMIT 1").toArray()[0];
+    if (earliest && options.onlyIfFirst) return toMessage(earliest);
+    const first = !earliest;
     const message = this.insert({ senderId: null, actorId, body, bodyFr: options.fr ?? null, kind: options.kind ?? "system", meetupId: options.meetupId ?? null, clientId: null });
     const hiddenFrom = actorId ? await blockedWith(db, actorId) : new Set<string>();
     this.broadcast({ type: "message", message }, hiddenFrom);
     const skipped = [...hiddenFrom, ...(options.unreadExcept ?? []).filter((id): id is string => Boolean(id))];
-    await db.batch([
+    await this.updateInbox(conversationId, message.id, () => db.batch([
       db
         .update(schema.conversations)
         // The actor goes in as the sender, so the inbox hides this preview from anyone with a block with them.
@@ -257,13 +277,22 @@ export class ChatRoom extends DurableObject<Env> {
               .where(and(eq(schema.conversationMembers.conversationId, conversationId), skipped.length ? notInArray(schema.conversationMembers.userId, skipped) : undefined)),
           ]
         : []),
-    ]);
+    ]));
     return message;
   }
 
-  /** `hideSenders` leaves out people the reader has a block with, in SQL, so a page is never short and the app doesn't think it has reached the start. */
-  history(before?: number, limit = HISTORY_LIMIT, hideSenders: string[] = []): ChatMessage[] {
+  /**
+   * `hideSenders` leaves out people the reader has a block with, in SQL, so a page is never short and the app doesn't think it has reached the start.
+   * `after` pages forward instead: the oldest messages newer than that seq, so a phone back online can fill the gap since the last one it has.
+   */
+  history(before?: number, limit = HISTORY_LIMIT, hideSenders: string[] = [], after?: number): ChatMessage[] {
     const size = Math.min(Math.max(limit, 1), HISTORY_LIMIT);
+    if (after !== undefined) {
+      return this.ctx.storage.sql
+        .exec<MessageRow>(`SELECT * FROM messages WHERE seq > ? AND ${VISIBLE} ORDER BY seq ASC LIMIT ?`, after, JSON.stringify(hideSenders), size)
+        .toArray()
+        .map(toMessage);
+    }
     const cursor = this.ctx.storage.sql.exec<MessageRow>(
       `SELECT * FROM messages WHERE seq < ? AND ${VISIBLE} ORDER BY seq DESC LIMIT ?`,
       before ?? Number.MAX_SAFE_INTEGER,
@@ -350,7 +379,35 @@ export class ChatRoom extends DurableObject<Env> {
     }
   }
 
+  /**
+   * People with a live socket, who don't need a push. A phone that lost signal can leave its socket open here for minutes,
+   * so one that hasn't pinged or sent anything lately doesn't count. App versions without the heartbeat never ping,
+   * and their sockets still count while open.
+   */
   private connectedUserIds(): Set<string> {
-    return new Set(this.ctx.getWebSockets().map((socket) => (socket.deserializeAttachment() as SocketAttachment).userId));
+    const cutoff = Date.now() - STALE_SOCKET_MS;
+    const ids = new Set<string>();
+    for (const socket of this.ctx.getWebSockets()) {
+      const attachment = socket.deserializeAttachment() as SocketAttachment;
+      const pingedAt = this.ctx.getWebSocketAutoResponseTimestamp(socket)?.getTime();
+      const heard = Math.max(pingedAt ?? 0, attachment.openedAt ?? 0, attachment.lastMessageAt ?? 0);
+      const neverPings = pingedAt === undefined && (attachment.openedAt === undefined || attachment.openedAt < cutoff);
+      if (neverPings || heard >= cutoff) ids.add(attachment.userId);
+    }
+    return ids;
+  }
+
+  private byClientId(senderId: string, clientId: string): ChatMessage | undefined {
+    const row = this.ctx.storage.sql.exec<MessageRow>("SELECT * FROM messages WHERE sender_id = ? AND client_id = ?", senderId, clientId).toArray()[0];
+    return row ? toMessage(row) : undefined;
+  }
+
+  /** Best effort: the message itself is already stored here, so a D1 failure is logged rather than failing the send. */
+  private async updateInbox(conversationId: string, messageId: string, update: () => Promise<unknown>): Promise<void> {
+    try {
+      await update();
+    } catch (error) {
+      console.error(JSON.stringify({ event: "chat_inbox_update_failed", conversationId, messageId, error: String(error) }));
+    }
   }
 }

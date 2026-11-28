@@ -16,6 +16,8 @@ export const DECK_PAGE_SIZE = 20;
 /** Below this many topic swipes, someone sees the shared starter topics first. */
 export const NEWCOMER_SWIPES = 20;
 export const PEOPLE_PAGE_SIZE = 20;
+/** Messages per page of chat history. A shorter page means there are no more in that direction. */
+export const MESSAGE_PAGE_SIZE = 50;
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;

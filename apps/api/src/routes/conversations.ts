@@ -201,6 +201,10 @@ conversations.get("/:id/messages", async (c) => {
 
   const beforeParam = Number(c.req.query("before"));
   const before = Number.isInteger(beforeParam) && beforeParam > 0 ? beforeParam : undefined;
+  // `after` pages forward from the newest message a phone already has, oldest first.
+  const afterQuery = c.req.query("after");
+  const afterParam = Number(afterQuery);
+  const after = afterQuery !== undefined && before === undefined && Number.isInteger(afterParam) && afterParam >= 0 ? afterParam : undefined;
   const stub = c.env.CHAT_ROOM.getByName(id);
   const around = c.req.query("around");
   // A block in either direction hides each person's messages from the other. The report screen
@@ -212,7 +216,7 @@ conversations.get("/:id/messages", async (c) => {
   const iBlocked = between.some(([blocker, blocked]) => blocker === user.id && blocked === reporting);
   const theyBlocked = between.some(([blocker, blocked]) => blocker === reporting && blocked === user.id);
   const hidden = [...(await blockedWith(db, user.id))].filter((id) => !(iBlocked && !theyBlocked && id === reporting));
-  const history: ChatMessage[] = around !== undefined ? await stub.around(around || null, undefined, hidden) : await stub.history(before, undefined, hidden);
+  const history: ChatMessage[] = around !== undefined ? await stub.around(around || null, undefined, hidden) : await stub.history(before, undefined, hidden, after);
   return c.json(history);
 });
 
