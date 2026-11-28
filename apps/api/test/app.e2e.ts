@@ -2741,3 +2741,204 @@ describe("the app's API client", () => {
     }
   });
 });
+
+/** Rows from the dev database, for checking what the Worker wrote. */
+function d1Rows<T = Record<string, unknown>>(command: string): T[] {
+  const output = execFileSync(join(apiDir, "../../node_modules/.bin/wrangler"), ["d1", "execute", "babillard", "--local", "--persist-to", DEV_DB, "--json", "--command", command], {
+    cwd: apiDir,
+    stdio: "pipe",
+    env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
+  }).toString();
+  return JSON.parse(output)[0].results as T[];
+}
+
+const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
+const metrics = async (query = "") => (await fetch(`${BASE}/admin/metrics.json${query}`)).json();
+
+describe("usage dashboard", () => {
+  it("counts each person active once a day, with the app version and platform the app sends", async () => {
+    const someone = await person("london");
+    const today = utcDay();
+    const activity = () => d1Rows<{ day: string; platform: string; app_version: string }>(`SELECT day, platform, app_version FROM daily_activity WHERE user_id = '${someone.id}'`);
+    const fromApp = (version: string, platform = "android") =>
+      fetch(`${BASE}/me`, { headers: { authorization: `Bearer ${someone.token}`, "x-app-version": version, "x-platform": platform } });
+
+    // Signing up and setting up already made today's row, without the app's headers.
+    await waitFor(async () => activity(), (rows) => rows.length === 1, "first activity row");
+    expect((await fromApp("9.9.1")).status).toBe(200);
+    await sleep(500);
+    expect(activity()).toEqual([{ day: today, platform: "", app_version: "" }]);
+
+    // As if the last request were two days ago: the next one is the first of a new day, and writes again.
+    d1(`UPDATE users SET last_active_at = ${Date.now() - 2 * 86_400_000} WHERE id = '${someone.id}'`);
+    expect((await fromApp("9.9.1")).status).toBe(200);
+    await waitFor(async () => activity(), (rows) => rows[0]?.app_version === "9.9.1", "activity with version");
+    expect(activity()).toEqual([{ day: today, platform: "android", app_version: "9.9.1" }]);
+
+    // Later requests the same day write nothing, and headers that aren't a version or platform are never stored.
+    expect((await fromApp("<b>9.9.2</b>", "toaster")).status).toBe(200);
+    await sleep(500);
+    expect(activity()).toEqual([{ day: today, platform: "android", app_version: "9.9.1" }]);
+    const [user] = d1Rows<{ last_active_at: number }>(`SELECT last_active_at FROM users WHERE id = '${someone.id}'`);
+    expect(utcDay(user!.last_active_at)).toBe(today);
+  });
+
+  it("counts messages and deleted accounts without keeping who", async () => {
+    const before = (await metrics()).totals;
+    const a = await person("london");
+    const b = await person("london");
+    const conversationId = await match(a, b, "film-as-an-art-form");
+    await a.say(conversationId, "Counted, never read");
+    await b.say(conversationId, "Same here");
+    await b.delete("/me");
+    expect(d1Rows(`SELECT day FROM daily_activity WHERE user_id = '${b.id}'`)).toEqual([]);
+    const after = (await metrics()).totals;
+    expect(after.messages - before.messages).toBe(2);
+    expect(after.accounts_deleted - before.accounts_deleted).toBe(1);
+    expect(after.matches - before.matches).toBe(1);
+    expect(d1Rows(`SELECT metric FROM daily_counters WHERE metric NOT IN ('messages', 'accounts_deleted')`)).toEqual([]);
+  });
+
+  it("serves the dashboard's numbers as JSON, rolled up by the sweep, with today counted live", async () => {
+    const today = utcDay();
+    const threeDaysAgo = utcDay(Date.now() - 3 * 86_400_000);
+    const yesterday = utcDay(Date.now() - 86_400_000);
+    d1(
+      `INSERT OR REPLACE INTO daily_activity (day, user_id, platform, app_version) VALUES ${[1, 2, 3].map((i) => `('${threeDaysAgo}', 'ghost-${i}', 'android', 'ghost'), ('${yesterday}', 'ghost-${i}', 'android', 'ghost')`).join(", ")}`,
+    );
+    d1("DELETE FROM daily_metrics");
+    // A fresh table fills in a chunk of days per sweep, from the first signup or the retention limit.
+    const rolledYesterday = () => d1Rows<{ n: number }>(`SELECT count(*) AS n FROM daily_metrics WHERE metric = '_rolled' AND day = '${yesterday}'`)[0]!.n;
+    for (let i = 0; i < 6 && rolledYesterday() === 0; i += 1) await sweep();
+    expect(rolledYesterday()).toBe(1);
+    expect(d1Rows<{ value: number }>(`SELECT value FROM daily_metrics WHERE metric = 'active' AND day = '${threeDaysAgo}'`)[0]!.value).toBeGreaterThanOrEqual(3);
+    expect(d1Rows(`SELECT day FROM daily_metrics WHERE day = '${today}'`)).toEqual([]);
+
+    const someone = await person("london");
+    const data = await metrics("?days=30");
+    expect(data.range).toEqual({ days: 30, from: utcDay(Date.now() - 29 * 86_400_000), to: today });
+    expect(data.daily).toHaveLength(30);
+    expect(data.daily.at(-1).day).toBe(today);
+    expect(data.daily.find((day: { day: string }) => day.day === threeDaysAgo).active).toBeGreaterThanOrEqual(3);
+    // Today isn't rolled up, so the person who just signed up shows at once.
+    expect(data.daily.at(-1).signups).toBeGreaterThanOrEqual(1);
+    expect(data.totals.signups).toBe(data.daily.reduce((sum: number, day: { signups: number }) => sum + day.signups, 0));
+
+    const { users } = data;
+    expect(users.active).toBeGreaterThanOrEqual(users.onboarded);
+    expect(users.onboarded).toBeGreaterThanOrEqual(1);
+    expect(users.dau).toBeGreaterThanOrEqual(1);
+    expect(users.wau).toBeGreaterThanOrEqual(users.dau);
+    expect(users.mau).toBeGreaterThanOrEqual(users.wau);
+    expect(users.signups.today).toBeGreaterThanOrEqual(1);
+    expect(users.signups.last7).toBeGreaterThanOrEqual(users.signups.today);
+    expect(users.signups.last30).toBeGreaterThanOrEqual(users.signups.last7);
+    expect(data.versions).toContainEqual({ appVersion: "ghost", people: 3 });
+    expect(data.platforms.find((row: { platform: string }) => row.platform === "android").people).toBeGreaterThanOrEqual(3);
+    expect(data.cities[0].people).toBeGreaterThanOrEqual(1);
+
+    const [signedUp, onboarded, joined, ...rest] = data.funnel.map((step: { people: number }) => step.people);
+    expect(signedUp).toBeGreaterThanOrEqual(onboarded);
+    expect(onboarded).toBeGreaterThanOrEqual(joined);
+    for (const later of rest) expect(later).toBeLessThanOrEqual(signedUp);
+    expect(joined).toBeGreaterThanOrEqual(1);
+
+    expect(data.retention).toHaveLength(8);
+    const thisWeek = data.retention.at(-1);
+    expect(thisWeek.size).toBeGreaterThanOrEqual(1);
+    expect(thisWeek.rates).toEqual([expect.any(Number)]);
+    const rates = data.retention.flatMap((cohort: { rates: (number | null)[] }) => cohort.rates).filter((rate: number | null) => rate !== null);
+    for (const rate of rates) expect(rate >= 0 && rate <= 100).toBe(true);
+    expect(data.topTopics.length).toBeGreaterThan(0);
+
+    expect((await metrics("?days=90")).daily).toHaveLength(90);
+    expect((await metrics("?days=12")).range.days).toBe(30);
+    expect(someone.id).toBeTruthy();
+  });
+
+  it("records unexpected server errors by route, without IDs, and leaves deliberate errors out", async () => {
+    const someone = await person("london");
+    const start = Date.now();
+    const count = () => d1Rows<{ n: number }>(`SELECT count(*) AS n FROM server_errors WHERE created_at >= ${start}`)[0]!.n;
+    const before = 0;
+    expect((await fetch(`${BASE}/me`)).status).toBe(401);
+    expect((await fetch(`${BASE}/admin/users/nobody-at-all`)).status).toBeLessThan(500);
+    await sleep(500);
+    expect(count()).toBe(before);
+
+    // A broken row makes reading the profile throw, the way an unforeseen bug would.
+    d1(`UPDATE profiles SET fields = 'not json' WHERE user_id = '${someone.id}'`);
+    try {
+      expect(await status(someone.get("/me"))).toBe(500);
+      expect(await status(someone.get("/me"))).toBe(500);
+    } finally {
+      d1(`UPDATE profiles SET fields = '[]' WHERE user_id = '${someone.id}'`);
+    }
+    const rows = await waitFor(
+      async () => d1Rows<{ method: string; route: string; message: string; stack: string; fingerprint: string }>(`SELECT method, route, message, stack, fingerprint FROM server_errors WHERE created_at >= ${start}`),
+      (found) => found.length >= 2,
+      "server errors",
+    );
+    const recorded = rows.filter((row) => row.route.startsWith("/me"));
+    expect(recorded).toHaveLength(2);
+    expect(recorded[0]!.method).toBe("GET");
+    expect(recorded[0]!.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+    expect(recorded[1]!.fingerprint).toBe(recorded[0]!.fingerprint);
+    expect(JSON.stringify(recorded)).not.toContain(someone.id);
+
+    const list = await adminPage("/admin/server-errors");
+    expect(list).toContain("2 times");
+    expect(list).toContain(`/admin/server-errors/${recorded[0]!.fingerprint}`);
+    const detail = await adminPage(`/admin/server-errors/${recorded[0]!.fingerprint}`);
+    expect(detail).toContain("Latest stack");
+    expect(detail).toContain("GET /me");
+    expect((await fetch(`${BASE}/admin/server-errors/0000000000000000`)).status).toBe(404);
+
+    const data = await metrics();
+    expect(data.serverErrors.find((group: { fingerprint: string }) => group.fingerprint === recorded[0]!.fingerprint).count).toBe(2);
+    expect(data.daily.at(-1).server_errors).toBeGreaterThanOrEqual(2);
+  });
+
+  it("groups crash reports by fingerprint across builds, and shows the version, update, screen and phone", async () => {
+    const report = (version: string, line: number) => ({
+      message: "TypeError: Cannot read property 'title' of undefined",
+      stack: `TypeError: Cannot read property 'title' of undefined\n    at TopicCard (address at index.android.bundle:1:${line})\n    at renderWithHooks`,
+      fatal: false,
+      platform: "android",
+      appVersion: version,
+      osVersion: "36",
+      deviceModel: "Pixel 10",
+      route: "topic/[id]",
+      updateId: "0b9f0e2c-1111-4222-8333-444455556666",
+      runtimeVersion: "abc123",
+    });
+    expect(await status(new Client(BASE).post("/client-errors", report("8.1.0", 1234)))).toBe(200);
+    expect(await status(new Client(BASE).post("/client-errors", report("8.2.0", 98765)))).toBe(200);
+    const groups = d1Rows<{ fingerprint: string; n: number }>("SELECT fingerprint, count(*) AS n FROM client_errors WHERE device_model = 'Pixel 10' GROUP BY fingerprint");
+    expect(groups).toHaveLength(1);
+    const { fingerprint, n } = groups[0]!;
+    expect(n).toBe(2);
+
+    const list = await adminPage("/admin/crashes");
+    expect(list).toContain("Native crashes");
+    expect(list).toContain(`/admin/crashes/${fingerprint}`);
+    const detail = await adminPage(`/admin/crashes/${fingerprint}`);
+    for (const text of ["8.1.0", "8.2.0", "topic/[id]", "Pixel 10", "0b9f0e2c", "abc123"]) expect(detail).toContain(text);
+    expect((await metrics()).crashes.find((group: { fingerprint: string }) => group.fingerprint === fingerprint).versions).toMatch(/8\.1\.0/);
+  });
+
+  it("renders the overview with charts, a range picker, and the moderation counts", async () => {
+    const overview = await adminPage("/admin");
+    for (const text of ["People active each day", "Signups each day", "Retention", "Funnel", "Top cities", "App versions", "Health", "Waiting for an iPhone version", 'href="/admin/server-errors"', "Android vitals"]) {
+      expect(overview).toContain(text);
+    }
+    expect(overview).toMatch(/<svg viewBox="0 0 720 180" role="img" aria-labelledby="dau-title dau-desc">/);
+    expect(overview).toContain('<a href="/admin?days=30" aria-current="page">');
+    expect(overview).not.toContain("<script");
+    expect(overview).not.toMatch(/ style="/);
+    expect(await adminPage("/admin?days=365")).toContain('<a href="/admin?days=365" aria-current="page">');
+
+    expect((await fetch(`${PROD}/admin/metrics.json`)).status).toBe(403);
+    expect((await fetch(`${PROD}/admin/server-errors`)).status).toBe(403);
+  });
+});
