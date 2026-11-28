@@ -7,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "@/api";
 import { useAuth } from "@/auth";
 import { CheckinPrompt } from "@/components/MeetupCard";
+import { NotificationPrompt, usePushAsk } from "@/components/NotificationPrompt";
 import { readingKeys, readMessage } from "@/e2ee";
 import { describeWhen, timeLeft } from "@/format";
 import { inviteToApp } from "@/invite";
@@ -92,6 +93,7 @@ function Row({ item, preview }: { item: InboxItem; preview: string | null }) {
 export default function Inbox() {
   const inbox = useQuery({ queryKey: ["inbox"], queryFn: () => api.get<InboxItem[]>("/conversations") });
   const previews = usePreviews(inbox.data);
+  const [askPush, doneAskingPush] = usePushAsk("chat", (inbox.data?.length ?? 0) > 0);
   // One question at a time: the most recent meetup this person hasn't said whether they went to. Older servers don't send it.
   const checkin = inbox.data?.filter((item) => item.checkin).sort((a, b) => b.checkin!.startsAt - a.checkin!.startsAt)[0];
 
@@ -112,6 +114,11 @@ export default function Inbox() {
         ListHeaderComponent={
           <>
             <T variant="title" style={styles.title}>{t("Chats", "Discussions")}</T>
+            {askPush ? (
+              <View style={styles.pushPrompt}>
+                <NotificationPrompt moment="chat" onDone={doneAskingPush} />
+              </View>
+            ) : null}
             {checkin?.checkin ? <CheckinPrompt key={checkin.checkin.meetupId} meetupId={checkin.checkin.meetupId} startsAt={checkin.checkin.startsAt} title={checkin.title} /> : null}
           </>
         }
@@ -127,7 +134,7 @@ export default function Inbox() {
             <View style={styles.empty}>
               <T variant="heading">{t("No chats yet", "Aucune discussion pour l'instant")}</T>
               <T muted>{t("A group chat opens when 3 people near you join the same topic. A one-on-one chat opens when you and someone in People both say Let's talk.", "Une discussion de groupe s'ouvre quand 3 personnes près de vous rejoignent le même sujet. Une discussion à deux s'ouvre quand vous et quelqu'un dans Personnes dites tous les deux Parlons-en.")}</T>
-              <Button label={t("Pick topics", "Choisir des sujets")} onPress={() => router.navigate("/deck")} />
+              <Button label={t("Join a topic", "Rejoindre un sujet")} onPress={() => router.navigate("/deck")} />
               <Button label={t("Invite a friend", "Inviter quelqu'un")} kind="secondary" onPress={inviteToApp} />
             </View>
           )
@@ -145,4 +152,5 @@ const styles = StyleSheet.create({
   badge: { minWidth: 26, minHeight: 26, borderRadius: 13, paddingHorizontal: 7, alignItems: "center", justifyContent: "center" },
   empty: { padding: 20, gap: 12 },
   loading: { padding: 32 },
+  pushPrompt: { paddingHorizontal: 20, paddingBottom: 14 },
 });

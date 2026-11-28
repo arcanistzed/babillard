@@ -1,9 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Application from "expo-application";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import * as Updates from "expo-updates";
-import { useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { api, friendlyError, uploadAvatar } from "@/api";
 import { useAuth } from "@/auth";
@@ -11,9 +11,10 @@ import { useLocalities } from "@/components/CityPicker";
 import { pickAndResizePhoto } from "@/components/PhotoPicker";
 import { inviteToApp } from "@/invite";
 import { openLegalPage, openSourceCode } from "@/legal";
+import { pushPermission, registerForPush, type PushPermission } from "@/push";
 import { fonts, useTheme } from "@/theme";
 import { Avatar, Button, ErrorText, Row, RowGroup, T } from "@/ui";
-import { nameWithAge, roleLabel, t } from "@/i18n";
+import { dateLocale, nameWithAge, roleLabel, t } from "@/i18n";
 
 const LEGAL_LINKS = [
   [t("Privacy policy", "Confidentialité"), "privacy"],
@@ -25,6 +26,15 @@ export default function Profile() {
   const { me, refresh, signOut, forgetSession, forgetDevice } = useAuth();
   const theme = useTheme();
   const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<PushPermission | null>(null);
+  // Checked on every visit, since the answer can change in the system settings.
+  useFocusEffect(
+    useCallback(() => {
+      void pushPermission().then(setNotifications);
+    }, []),
+  );
   const localities = useLocalities();
   const profile = me?.profile;
   if (!me || !profile) return null;
@@ -51,16 +61,28 @@ export default function Profile() {
         text: t("Delete account", "Supprimer le compte"),
         style: "destructive",
         onPress: async () => {
+          setDeleting(true);
+          setDeleteError(null);
           try {
             await api.delete("/me");
             await forgetDevice();
             await forgetSession();
           } catch (caught) {
-            setError(friendlyError(caught));
+            setDeleteError(friendlyError(caught));
+            setDeleting(false);
           }
         },
       },
     ]);
+  }
+
+  async function openNotifications() {
+    if (notifications === "askable") {
+      await registerForPush({ ask: true });
+      setNotifications(await pushPermission());
+    } else {
+      await Linking.openSettings();
+    }
   }
 
   return (
@@ -103,6 +125,15 @@ export default function Profile() {
         <RowGroup>
           <Row first label={t("Your topics", "Vos sujets")} onPress={() => router.push("/topics")} />
           <Row label={t("Suggest a topic", "Suggérer un sujet")} onPress={() => router.push("/topic/new")} />
+          {notifications ? (
+            <Row
+              acts={notifications === "askable"}
+              role={notifications === "askable" ? "button" : "link"}
+              label={notifications === "granted" ? t("Notification settings", "Réglages des notifications") : t("Turn on notifications", "Activer les notifications")}
+              onPress={() => void openNotifications()}
+            />
+          ) : null}
+          <Row label={t("How Babillard works", "Comment fonctionne Babillard")} onPress={() => router.push("/how-it-works")} />
         </RowGroup>
         <RowGroup title={t("Privacy and security", "Confidentialité et sécurité")}>
           <Row first label={t("Blocked people", "Personnes bloquées")} onPress={() => router.push("/blocked")} />
@@ -117,15 +148,16 @@ export default function Profile() {
         </RowGroup>
         <RowGroup title={t("Account", "Compte")}>
           <Row first acts label={t("Sign out", "Se déconnecter")} onPress={signOut} />
-          <Row acts danger label={t("Delete account", "Supprimer le compte")} onPress={confirmDelete} />
+          {deleting ? <ActivityIndicator accessibilityLabel={t("Deleting your account", "Suppression de votre compte")} style={styles.deleting} /> : <Row acts danger label={t("Delete account", "Supprimer le compte")} onPress={confirmDelete} />}
         </RowGroup>
+        {deleteError ? <ErrorText>{deleteError}</ErrorText> : null}
         {Application.nativeApplicationVersion ? (
           <T variant="small" muted style={styles.version} selectable>
             {/* The same word in English and French. */}
             Version {Application.nativeApplicationVersion}
             {/* Shown when this launch runs an over-the-air update rather than the code inside the APK. */}
             {!Updates.isEmbeddedLaunch && Updates.createdAt
-              ? t(`, updated ${Updates.createdAt.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`, `, mise à jour le ${Updates.createdAt.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`)
+              ? t(`, updated ${Updates.createdAt.toLocaleDateString(dateLocale, { month: "short", day: "numeric" })}`, `, mise à jour le ${Updates.createdAt.toLocaleDateString(dateLocale, { month: "short", day: "numeric" })}`)
               : ""}
           </T>
         ) : null}
@@ -142,4 +174,5 @@ const styles = StyleSheet.create({
   camera: { position: "absolute", right: -4, bottom: -4, width: 34, height: 34, borderRadius: 17, borderWidth: 3, alignItems: "center", justifyContent: "center" },
   actions: { gap: 10 },
   version: { textAlign: "center" },
+  deleting: { minHeight: 52 },
 });

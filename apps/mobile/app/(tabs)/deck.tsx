@@ -10,6 +10,7 @@ import { api } from "@/api";
 import { Celebration } from "@/components/Celebration";
 import { DeckControls } from "@/components/DeckControls";
 import { Flyer } from "@/components/Flyer";
+import { NotificationPrompt, usePushAsk } from "@/components/NotificationPrompt";
 import { SwipeDeck, type SwipeDeckHandle, type SwipeDirection } from "@/components/SwipeDeck";
 import { inviteToApp, inviteToTopic } from "@/invite";
 import { fonts, useTheme } from "@/theme";
@@ -37,6 +38,8 @@ export default function Deck() {
   // The last topic this person joined that still needs people, which makes it the moment to bring a friend.
   const [nudge, setNudge] = useState<{ topic: TopicCard; needed: number } | null>(null);
   const [swipeFailed, setSwipeFailed] = useState(false);
+  const [joined, setJoined] = useState(false);
+  const [askPush, doneAskingPush] = usePushAsk("join", joined);
   const swiped = useRef(new Set<string>());
 
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -101,6 +104,7 @@ export default function Deck() {
         .post<TopicSwipeResult>(`/deck/topics/${topic.id}/swipe`, { direction, stance })
         .then((result) => {
           void queryClient.invalidateQueries({ queryKey: ["people"] });
+          if (direction === "right") setJoined(true);
           if (result.groupConversationId) {
             void queryClient.invalidateQueries({ queryKey: ["inbox"] });
             setOpenedGroup({ id: result.groupConversationId, title: topic.title });
@@ -126,6 +130,8 @@ export default function Deck() {
       <View style={styles.header}>
         {swipeFailed ? (
           <ErrorText>{t("That didn't save. Check your connection.", "Ce choix n'a pas été enregistré. Vérifiez votre connexion.")}</ErrorText>
+        ) : askPush ? (
+          <NotificationPrompt moment="join" onDone={doneAskingPush} />
         ) : nudge ? (
           <Animated.View key={nudge.topic.id} entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)} style={styles.nudge}>
             <View style={styles.nudgeText}>
@@ -241,10 +247,10 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 20, paddingVertical: 6, minHeight: 64, justifyContent: "center" },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   title: { flex: 1 },
-  filterButton: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 14, borderWidth: 1.5, borderRadius: 22 },
+  filterButton: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: 14, borderWidth: 1.5, borderRadius: 24 },
   filterLabel: { fontFamily: fonts.bodyBold },
   filters: { paddingHorizontal: 16, paddingTop: 0, paddingBottom: 10 },
-  close: { width: 44, height: 44, marginHorizontal: -8, alignItems: "center", justifyContent: "center" },
+  close: { width: 48, height: 48, marginHorizontal: -10, alignItems: "center", justifyContent: "center" },
   nudge: { flexDirection: "row", alignItems: "center", gap: 12 },
   nudgeText: { flex: 1 },
   deck: { flex: 1, marginHorizontal: 16 },

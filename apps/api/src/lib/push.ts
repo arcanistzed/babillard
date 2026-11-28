@@ -1,4 +1,4 @@
-import type { PushData } from "@babillard/shared";
+import type { PushChannel, PushData } from "@babillard/shared";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "../db";
 
@@ -9,6 +9,8 @@ export interface PushMessage {
   fr?: { title: string; body: string };
   /** Where tapping it leads. Without it, tapping just opens the app. */
   data?: PushData;
+  /** The Android channel. Meetup pushes default to "meetups", and anything else to "groups", which covers groups and matches. */
+  channel?: PushChannel;
 }
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
@@ -40,7 +42,7 @@ export async function sendPush(env: Env, userIds: string[], message: PushMessage
       const response = await fetch(EXPO_PUSH_URL, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(batch.map((row) => ({ to: row.token, sound: "default", data: message.data ?? {}, ...(row.language === "fr" && message.fr ? message.fr : { title: message.title, body: message.body }) }))),
+        body: JSON.stringify(batch.map((row) => ({ to: row.token, sound: "default", channelId: message.channel ?? (message.data?.screen === "meetup" ? "meetups" : "groups"), data: message.data ?? {}, ...(row.language === "fr" && message.fr ? message.fr : { title: message.title, body: message.body }) }))),
       });
       if (!response.ok) {
         console.error(JSON.stringify({ event: "push_failed", status: response.status }));
