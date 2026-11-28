@@ -120,7 +120,8 @@ To test timed jobs without waiting days, set `NUDGE_AFTER_MS`, `MATCH_EXPIRY_MS`
 
 The `/admin` pages sit behind Cloudflare Access.
 
-- **Overview** shows how many meetups happened and the current queues.
+- **Overview** is the dashboard: active people per day, week, and month, signups, retention by signup week, the path from signup to meeting in person, cities, app versions, engagement per day, and crash and server-error counts, over 30, 90, or 365 days. `/admin/metrics.json` returns the same numbers. Everything is counted in our own database: no third-party analytics. The cron sweep rolls each finished day into `daily_metrics`, so history outlives the 400-day `daily_activity` records and deleted accounts.
+- **Crashes** and **Server errors** group reports by a fingerprint of the message and top stack frame, with the app versions, over-the-air updates, screens, and phones each one hit. Native crashes don't reach them; Android vitals in the Play Console covers those for Play installs.
 - **Reports** is the queue. Safety and underage reports go first, and they also email `ADMIN_EMAIL` right away. A report shows only the messages the reporter's phone shared. Closed reports and moderation history are deleted after two years.
 - **Topics** lets a moderator fix a suggestion's wording, kind, fields, and conversation openers before approving it.
 - **Takeaways** holds the one-line takeaways people write after a meetup. An approved line appears on the topic's public page without a name.
