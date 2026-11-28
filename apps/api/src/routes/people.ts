@@ -30,6 +30,7 @@ interface CandidateRow {
   age_max: number | null;
 }
 
+// Rows past this cap are dropped, so the most recently active people are the ones kept.
 const MAX_CANDIDATE_ROWS = 2000;
 
 /** What the viewer is looking for, and their age and range, for ranking and the two-way age check. */
@@ -64,6 +65,7 @@ people.get("/", async (c) => {
      WHERE mine.user_id = ?2 AND mine.direction = 'right'
        AND NOT EXISTS (SELECT 1 FROM people_swipes ps WHERE ps.from_user = ?2 AND ps.to_user = theirs.user_id)
        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ?2 AND b.blocked_id = theirs.user_id) OR (b.blocker_id = theirs.user_id AND b.blocked_id = ?2))
+     ORDER BY u.last_active_at DESC, theirs.user_id
      LIMIT ?3`,
   )
     .bind(user.cityId, user.id, MAX_CANDIDATE_ROWS)
