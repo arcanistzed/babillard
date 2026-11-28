@@ -267,7 +267,6 @@ async function continueSeries(env: Env, db: Db, now: number): Promise<number> {
 
   let handled = 0;
   for (const meetup of ended) {
-    if (meetup.repeat === "none") continue;
     const stub = env.CHAT_ROOM.getByName(meetup.conversationId);
     const [previous] = await db.select({ state: schema.meetups.state }).from(schema.meetups).where(eq(schema.meetups.nextMeetupId, meetup.id));
     const members = await db.select({ id: schema.conversationMembers.userId }).from(schema.conversationMembers).where(eq(schema.conversationMembers.conversationId, meetup.conversationId));
@@ -281,7 +280,8 @@ async function continueSeries(env: Env, db: Db, now: number): Promise<number> {
       continue;
     }
 
-    const interval = MEETUP_REPEAT_MS[meetup.repeat];
+    // The query loads only weekly and biweekly meetups.
+    const interval = MEETUP_REPEAT_MS[meetup.repeat as keyof typeof MEETUP_REPEAT_MS];
     let startsAt = meetup.startsAt + interval;
     while (startsAt <= now) startsAt += interval;
     const nextId = newId();
