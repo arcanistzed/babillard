@@ -1,3 +1,4 @@
+import { MIN_BACKUP_PASSPHRASE } from "@babillard/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
@@ -9,7 +10,6 @@ import { saveBackupFile, restoreFromBackup } from "@/e2ee";
 import { t } from "@/i18n";
 import { Button, ErrorText, Field, FormScreen, T } from "@/ui";
 
-const MIN_PASSPHRASE = 8;
 const FILE_NAME = "babillard-key-backup.json";
 
 export default function KeyBackup() {
@@ -75,13 +75,13 @@ export default function KeyBackup() {
   }
 
   const mismatch = confirm.length > 0 && confirm !== passphrase;
-  const canSave = busy === null && passphrase.length >= MIN_PASSPHRASE && passphrase === confirm;
+  const canSave = busy === null && passphrase.length >= MIN_BACKUP_PASSPHRASE && passphrase === confirm;
   return (
     <FormScreen>
       <T>{t("Messages open only with a key on this phone. Back it up to read them on a new phone.", "Les messages ne s'ouvrent qu'avec une clé sur ce téléphone. Sauvegardez-la pour les lire sur un nouveau téléphone.")}</T>
       <View style={styles.section}>
         <T variant="heading">{t("Save a backup", "Faire une sauvegarde")}</T>
-        <Field label={t("Passphrase, at least 8 characters", "Phrase secrète, au moins 8 caractères")} value={passphrase} onChangeText={setPassphrase} secureTextEntry autoCapitalize="none" autoComplete="new-password" />
+        <Field label={t(`Passphrase, at least ${MIN_BACKUP_PASSPHRASE} characters`, `Phrase secrète, au moins ${MIN_BACKUP_PASSPHRASE} caractères`)} value={passphrase} onChangeText={setPassphrase} secureTextEntry autoCapitalize="none" autoComplete="new-password" />
         <Field label={t("Type it again", "Retapez-la")} value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" error={mismatch ? t("These don't match.", "Elles ne correspondent pas.") : null} />
         <T variant="small" muted>
           {t("We can't recover a lost passphrase. Back up again on each new phone.", "Nous ne pouvons pas récupérer une phrase secrète perdue. Refaites une sauvegarde sur chaque nouveau téléphone.")}

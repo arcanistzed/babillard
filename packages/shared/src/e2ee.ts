@@ -159,35 +159,66 @@ export function securityCode(publicKeys: string[]): string {
   return groups.join(" ");
 }
 
-const BACKUP_KDF = { N: 2 ** 15, r: 8, p: 1, dkLen: 32 };
+/** New backups need at least this many characters. Older backups with shorter passphrases still open. */
+export const MIN_BACKUP_PASSPHRASE = 12;
+
+interface BackupKdf {
+  N: number;
+  r: number;
+  p: number;
+}
+
+/** Version 1 files don't say how their key was made. They all used this. */
+const V1_KDF: BackupKdf = { N: 2 ** 15, r: 8, p: 1 };
+const BACKUP_KDF: BackupKdf = { N: 2 ** 17, r: 8, p: 1 };
 
 export interface KeyBackup {
   app: "babillard";
-  v: 1;
+  v: 1 | 2;
+  /** Version 2 records its scrypt settings, so they can rise later without stranding older files. */
+  kdf?: { name: "scrypt" } & BackupKdf;
   salt: string;
   nonce: string;
   ciphertext: string;
 }
 
-function backupKey(passphrase: string, salt: Uint8Array): Promise<Uint8Array> {
+function backupKey(passphrase: string, salt: Uint8Array, kdf: BackupKdf): Promise<Uint8Array> {
   // The slow setting is the point: it makes guessing a passphrase from a stolen file expensive.
-  return scryptAsync(encoder.encode(passphrase.normalize("NFKC")), salt, BACKUP_KDF);
+  return scryptAsync(encoder.encode(passphrase.normalize("NFKC")), salt, { ...kdf, dkLen: 32 });
+}
+
+/** Only settings this app could have written, so a doctored file can't ask a phone for gigabytes of memory. */
+function kdfOf(backup: KeyBackup): BackupKdf | null {
+  if (backup.v === 1) return V1_KDF;
+  const kdf = backup.kdf;
+  if (kdf?.name !== "scrypt" || kdf.r !== 8 || kdf.p !== 1 || ![2 ** 15, 2 ** 16, 2 ** 17, 2 ** 18].includes(kdf.N)) return null;
+  return { N: kdf.N, r: kdf.r, p: kdf.p };
 }
 
 /** Wraps private keys so that the file is useless without the passphrase, which is never stored or sent anywhere. */
 export async function createKeyBackup(secretKeys: Uint8Array[], passphrase: string, random: Random): Promise<KeyBackup> {
+  if (passphrase.length < MIN_BACKUP_PASSPHRASE) throw new Error("Backup passphrase too short");
   const [salt, nonce] = [random(16), random(24)];
-  const key = await backupKey(passphrase, salt);
+  const key = await backupKey(passphrase, salt, BACKUP_KDF);
   const plain = encoder.encode(JSON.stringify(secretKeys.map(toBase64)));
-  return { app: "babillard", v: 1, salt: toBase64(salt), nonce: toBase64(nonce), ciphertext: toBase64(xchacha20poly1305(key, nonce).encrypt(plain)) };
+  return {
+    app: "babillard",
+    v: 2,
+    kdf: { name: "scrypt", ...BACKUP_KDF },
+    salt: toBase64(salt),
+    nonce: toBase64(nonce),
+    ciphertext: toBase64(xchacha20poly1305(key, nonce).encrypt(plain)),
+  };
 }
 
 /** Returns null for a wrong passphrase or a file that isn't a backup. */
 export async function openKeyBackup(text: string, passphrase: string): Promise<Uint8Array[] | null> {
   try {
     const backup = JSON.parse(text) as KeyBackup;
-    if (backup.app !== "babillard" || backup.v !== 1) return null;
-    const key = await backupKey(passphrase, fromBase64(backup.salt));
+    if (backup.app !== "babillard" || (backup.v !== 1 && backup.v !== 2)) return null;
+    const kdf = kdfOf(backup);
+    if (!kdf) return null;
+    const key = await backupKey(passphrase, fromBase64(backup.salt), kdf);
     const plain = xchacha20poly1305(key, fromBase64(backup.nonce)).decrypt(fromBase64(backup.ciphertext));
     return (JSON.parse(decoder.decode(plain)) as string[]).map(fromBase64);
   } catch {
