@@ -4,6 +4,7 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { api, friendlyError } from "@/api";
 import { FlyerStack } from "@/components/FlyerStack";
+import { startSignIn } from "@/signInVerifier";
 import { Button, ErrorText, Field, T, KeyboardScreen, useKeyboardOpen } from "@/ui";
 import { t } from "@/i18n";
 
@@ -21,7 +22,7 @@ export default function SignIn() {
     setError(null);
     try {
       const trimmed = email.trim().toLowerCase();
-      const result = await api.post<{ devCode?: string }>("/auth/start", { email: trimmed });
+      const result = await api.post<{ devCode?: string }>("/auth/start", { email: trimmed, verifierHash: await startSignIn(trimmed) });
       router.push({ pathname: "/check-inbox", params: { email: trimmed, ...(result.devCode ? { devCode: result.devCode } : {}) } });
     } catch (caught) {
       setError(friendlyError(caught));

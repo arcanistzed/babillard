@@ -76,6 +76,8 @@ export function friendlyError(error: unknown): string {
     network: t("Can't reach Babillard. Check your connection.", "Impossible de joindre Babillard. Vérifiez votre connexion."),
     did_not_meet: t("Only people who met can answer these questions.", "Seules les personnes qui se sont rencontrées peuvent répondre à ces questions."),
     invalid_or_expired: t("That code didn't work. Check it, or ask for a new one.", "Ce code n'a pas fonctionné. Vérifiez-le ou demandez-en un nouveau."),
+    use_link: t("Too many wrong codes for this email today. Tap the link in the email instead.", "Trop de codes erronés pour ce courriel aujourd'hui. Touchez plutôt le lien dans le courriel."),
+    use_code: t("This link was asked for on another phone. Type the six-digit code from the email instead.", "Ce lien a été demandé sur un autre téléphone. Entrez plutôt le code à six chiffres du courriel."),
     account_unavailable: t("This account has been closed.", "Ce compte a été fermé."),
     under_age: t("Babillard is for people 18 and over.", "Babillard est réservé aux personnes de 18 ans et plus."),
     email_unavailable: t("Couldn't send the email. Try again in a minute.", "Impossible d'envoyer le courriel. Réessayez dans une minute."),

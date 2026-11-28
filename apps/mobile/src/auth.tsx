@@ -6,6 +6,7 @@ import { AppState } from "react-native";
 import { api, ApiError, setSessionToken, setUnauthorizedHandler } from "./api";
 import { deleteDeviceKey, ensureDeviceKey, forgetLoadedKey } from "./e2ee";
 import { registerForPush, unregisterPush } from "./push";
+import { finishSignIn } from "./signInVerifier";
 
 const TOKEN_KEY = "babillard.session";
 const RETRY_MS = 5_000;
@@ -106,6 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeSignIn: async (token, nextMe) => {
         setSessionToken(token);
         await SecureStore.setItemAsync(TOKEN_KEY, token);
+        await finishSignIn();
         setUnreachable(false);
         setMe(nextMe);
       },

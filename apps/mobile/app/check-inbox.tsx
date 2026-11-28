@@ -4,6 +4,7 @@ import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { api, friendlyError } from "@/api";
 import { useAuth } from "@/auth";
+import { startSignIn } from "@/signInVerifier";
 import { Button, ErrorText, Field, T, KeyboardScreen } from "@/ui";
 import { t } from "@/i18n";
 
@@ -30,7 +31,7 @@ export default function CheckInbox() {
   async function resend() {
     setError(null);
     try {
-      await api.post("/auth/start", { email });
+      await api.post("/auth/start", { email, verifierHash: await startSignIn(email) });
       setNotice(t("We sent you another email.", "Nous vous avons envoyé un autre courriel."));
     } catch (caught) {
       setError(friendlyError(caught));
