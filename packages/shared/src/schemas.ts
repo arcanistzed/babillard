@@ -131,6 +131,12 @@ export const clientErrorSchema = z.object({
   fatal: z.boolean().default(false),
   platform: z.string().max(20).default(""),
   appVersion: z.string().max(40).default(""),
+  osVersion: z.string().max(40).default(""),
+  deviceModel: z.string().max(80).default(""),
+  /** The route pattern, such as "chat/[id]". The app never sends the IDs in it. */
+  route: z.string().max(120).default(""),
+  updateId: z.string().max(64).default(""),
+  runtimeVersion: z.string().max(40).default(""),
 });
 
 export const pushTokenSchema = z.object({

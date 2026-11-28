@@ -3,10 +3,9 @@ import { requestLanguage } from "./lib/language";
 import { createMiddleware } from "hono/factory";
 import { getDb, schema } from "./db";
 import { fail } from "./lib/http";
+import { activityStatement, clientInfo, dayOf } from "./lib/metrics";
 import { sha256Hex } from "./lib/tokens";
 import type { AppEnv } from "./types";
-
-const ACTIVITY_RESOLUTION_MS = 24 * 60 * 60 * 1000;
 
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   const header = c.req.header("authorization");
@@ -24,11 +23,17 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
 
   const now = Date.now();
   const language = requestLanguage(c);
+  // The first request of each UTC day also counts this person as active that day, for the admin dashboard.
+  const today = dayOf(now);
+  const firstToday = row.user.lastActiveAt === null || dayOf(row.user.lastActiveAt) !== today;
   const updates = {
-    ...(now - (row.user.lastActiveAt ?? 0) > ACTIVITY_RESOLUTION_MS ? { lastActiveAt: now, inactivityWarnedAt: null } : {}),
+    ...(firstToday ? { lastActiveAt: now, inactivityWarnedAt: null } : {}),
     ...(c.req.header("accept-language") && language !== row.user.language ? { language } : {}),
   };
-  if (Object.keys(updates).length > 0) c.executionCtx.waitUntil(db.update(schema.users).set(updates).where(eq(schema.users.id, row.user.id)));
+  if (Object.keys(updates).length > 0) {
+    const update = db.update(schema.users).set(updates).where(eq(schema.users.id, row.user.id));
+    c.executionCtx.waitUntil(firstToday ? db.batch([update, activityStatement(db, row.user.id, today, clientInfo(c))]) : update);
+  }
 
   c.set("user", row.user);
   c.set("sessionId", sessionId);

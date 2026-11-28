@@ -7,6 +7,7 @@ import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-o
 import { getDb, schema, type Db } from "./db";
 import { jobOffsets, meetupAnnounceCooldownMs } from "./lib/config";
 import { venueNames } from "./lib/language";
+import { ACTIVITY_RETENTION_DAYS, addDays, dayOf, rollUpDailyMetrics } from "./lib/metrics";
 import { sendPush } from "./lib/push";
 import { newId, randomToken } from "./lib/tokens";
 
@@ -15,7 +16,7 @@ const SWEEP_BATCH = 200;
 /** Every time-based job lives here. Each step claims a row before notifying, so a retry cannot double-send. */
 export async function runSweep(env: Env, now = Date.now()): Promise<void> {
   const db = getDb(env);
-  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts };
+  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts, rollUpDailyMetrics };
   for (const [name, job] of Object.entries(jobs)) {
     try {
       const handled = await job(env, db, now);
@@ -306,6 +307,12 @@ async function removeOldRecords(_env: Env, db: Db, now: number): Promise<number>
     db.delete(schema.magicLinks).where(lt(schema.magicLinks.createdAt, now - DAY_MS)).returning({ id: schema.magicLinks.id }),
     db.delete(schema.sessions).where(lt(schema.sessions.expiresAt, now)).returning({ id: schema.sessions.id }),
     db.delete(schema.clientErrors).where(lt(schema.clientErrors.createdAt, now - 30 * DAY_MS)).returning({ id: schema.clientErrors.id }),
+    db.delete(schema.serverErrors).where(lt(schema.serverErrors.createdAt, now - 30 * DAY_MS)).returning({ id: schema.serverErrors.id }),
+    // Only the daily totals in daily_metrics outlive this.
+    db
+      .delete(schema.dailyActivity)
+      .where(lt(schema.dailyActivity.day, addDays(dayOf(now), -ACTIVITY_RETENTION_DAYS)))
+      .returning({ day: schema.dailyActivity.day }),
     // An open report stays until someone handles it, however old it gets.
     db.delete(schema.reports).where(lt(schema.reports.resolvedAt, now - MODERATION_RETENTION_MS)).returning({ id: schema.reports.id }),
     db.delete(schema.moderationLog).where(lt(schema.moderationLog.createdAt, now - MODERATION_RETENTION_MS)).returning({ id: schema.moderationLog.id }),

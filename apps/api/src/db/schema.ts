@@ -23,7 +23,7 @@ export const users = sqliteTable(
     inactivityWarnedAt: integer("inactivity_warned_at"),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("users_city_idx").on(t.cityId, t.status), index("users_activity_idx").on(t.status, t.lastActiveAt)],
+  (t) => [index("users_city_idx").on(t.cityId, t.status), index("users_activity_idx").on(t.status, t.lastActiveAt), index("users_created_idx").on(t.createdAt), index("users_onboarded_idx").on(t.onboardedAt)],
 );
 
 export const profiles = sqliteTable("profiles", {
@@ -90,7 +90,7 @@ export const topicSwipes = sqliteTable(
     stance: text("stance").$type<Stance>(),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.userId, t.topicId] }), index("topic_swipes_topic_idx").on(t.topicId, t.direction)],
+  (t) => [primaryKey({ columns: [t.userId, t.topicId] }), index("topic_swipes_topic_idx").on(t.topicId, t.direction), index("topic_swipes_created_idx").on(t.createdAt)],
 );
 
 export const peopleSwipes = sqliteTable(
@@ -102,7 +102,7 @@ export const peopleSwipes = sqliteTable(
     viaTopicId: text("via_topic_id"),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.fromUser, t.toUser] })],
+  (t) => [primaryKey({ columns: [t.fromUser, t.toUser] }), index("people_swipes_created_idx").on(t.createdAt)],
 );
 
 export const matches = sqliteTable(
@@ -122,22 +122,27 @@ export const matches = sqliteTable(
     uniqueIndex("matches_pair_idx").on(t.userA, t.userB),
     index("matches_conversation_idx").on(t.conversationId),
     index("matches_sweep_idx").on(t.state, t.createdAt),
+    index("matches_created_idx").on(t.createdAt),
   ],
 );
 
-export const conversations = sqliteTable("conversations", {
-  id: text("id").primaryKey(),
-  kind: text("kind", { enum: ["direct", "group"] }).notNull(),
-  topicId: text("topic_id"),
-  localityId: text("locality_id"),
-  lastMessagePreview: text("last_message_preview"),
-  lastMessagePreviewFr: text("last_message_preview_fr"),
-  lastMessageEnvelope: text("last_message_envelope", { mode: "json" }).$type<Envelope>(),
-  lastMessageSenderId: text("last_message_sender_id"),
-  lastMessageAt: integer("last_message_at"),
-  lastUserMessageAt: integer("last_user_message_at"),
-  createdAt: integer("created_at").notNull(),
-});
+export const conversations = sqliteTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: ["direct", "group"] }).notNull(),
+    topicId: text("topic_id"),
+    localityId: text("locality_id"),
+    lastMessagePreview: text("last_message_preview"),
+    lastMessagePreviewFr: text("last_message_preview_fr"),
+    lastMessageEnvelope: text("last_message_envelope", { mode: "json" }).$type<Envelope>(),
+    lastMessageSenderId: text("last_message_sender_id"),
+    lastMessageAt: integer("last_message_at"),
+    lastUserMessageAt: integer("last_user_message_at"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("conversations_created_idx").on(t.kind, t.createdAt)],
+);
 
 export const conversationMembers = sqliteTable(
   "conversation_members",
@@ -176,7 +181,13 @@ export const meetups = sqliteTable(
     announcedAt: integer("announced_at"),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("meetups_conversation_idx").on(t.conversationId), index("meetups_sweep_idx").on(t.state, t.startsAt), index("meetups_series_idx").on(t.repeat, t.endsAt)],
+  (t) => [
+    index("meetups_conversation_idx").on(t.conversationId),
+    index("meetups_sweep_idx").on(t.state, t.startsAt),
+    index("meetups_series_idx").on(t.repeat, t.endsAt),
+    index("meetups_created_idx").on(t.createdAt),
+    index("meetups_starts_idx").on(t.startsAt),
+  ],
 );
 
 /** Who has invited a guest to a meetup, so the chat hears about it once per person. */
@@ -239,7 +250,7 @@ export const reports = sqliteTable(
     /** Messages the reporter chose to reveal, each checked against the stored ciphertext. */
     evidence: text("evidence", { mode: "json" }).$type<ReportEvidence[]>(),
   },
-  (t) => [index("reports_open_idx").on(t.resolvedAt, t.createdAt)],
+  (t) => [index("reports_open_idx").on(t.resolvedAt, t.createdAt), index("reports_created_idx").on(t.createdAt)],
 );
 
 export const blocks = sqliteTable(
@@ -249,7 +260,7 @@ export const blocks = sqliteTable(
     blockedId: text("blocked_id").notNull(),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.blockerId, t.blockedId] }), index("blocks_blocked_idx").on(t.blockedId)],
+  (t) => [primaryKey({ columns: [t.blockerId, t.blockedId] }), index("blocks_blocked_idx").on(t.blockedId), index("blocks_created_idx").on(t.createdAt)],
 );
 
 export const pushTokens = sqliteTable(
@@ -313,9 +324,71 @@ export const clientErrors = sqliteTable(
     fatal: integer("fatal", { mode: "boolean" }).notNull().default(false),
     platform: text("platform").notNull().default(""),
     appVersion: text("app_version").notNull().default(""),
+    osVersion: text("os_version").notNull().default(""),
+    deviceModel: text("device_model").notNull().default(""),
+    /** The screen's route pattern, such as "chat/[id]", never the IDs in it. */
+    route: text("route").notNull().default(""),
+    /** The over-the-air update the app was running, so a bad update shows up. Empty when running the build's own bundle. */
+    updateId: text("update_id").notNull().default(""),
+    runtimeVersion: text("runtime_version").notNull().default(""),
+    /** Groups reports of the same error: a hash of the message and the top stack frame. */
+    fingerprint: text("fingerprint").notNull().default(""),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("client_errors_created_idx").on(t.createdAt)],
+  (t) => [index("client_errors_created_idx").on(t.createdAt), index("client_errors_fingerprint_idx").on(t.fingerprint, t.createdAt)],
+);
+
+/** Unexpected API errors (500s, never the 4xx answers it gives on purpose). Holds no user ID. The cron sweep removes rows after 30 days. */
+export const serverErrors = sqliteTable(
+  "server_errors",
+  {
+    id: text("id").primaryKey(),
+    method: text("method").notNull(),
+    /** The matched route pattern, such as "/admin/users/:id", so IDs in the path aren't kept. */
+    route: text("route").notNull(),
+    message: text("message").notNull(),
+    stack: text("stack").notNull().default(""),
+    fingerprint: text("fingerprint").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("server_errors_created_idx").on(t.createdAt), index("server_errors_fingerprint_idx").on(t.fingerprint, t.createdAt)],
+);
+
+/**
+ * Who used the app on each UTC day, for active-user counts and retention. One row per person per day, written
+ * alongside the daily lastActiveAt update. No IP address or device ID. Removed with the account, and after 400 days.
+ */
+export const dailyActivity = sqliteTable(
+  "daily_activity",
+  {
+    day: text("day").notNull(),
+    userId: text("user_id").notNull(),
+    platform: text("platform").notNull().default(""),
+    appVersion: text("app_version").notNull().default(""),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.userId] }), index("daily_activity_user_idx").on(t.userId, t.day)],
+);
+
+/** Daily totals the database can't work out later: messages (their contents stay encrypted in chat rooms) and deleted accounts. */
+export const dailyCounters = sqliteTable(
+  "daily_counters",
+  {
+    day: text("day").notNull(),
+    metric: text("metric").notNull(),
+    value: integer("value").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.metric] })],
+);
+
+/** Daily totals the cron sweep works out from the other tables, so the dashboard reads a small table and history outlives deletions. */
+export const dailyMetrics = sqliteTable(
+  "daily_metrics",
+  {
+    day: text("day").notNull(),
+    metric: text("metric").notNull(),
+    value: integer("value").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.metric] })],
 );
 
 /** A phone's public key. The private half never leaves the phone. */
