@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, findNodeHandle, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewProps, type ViewStyle } from "react-native";
 import { HeaderHeightContext } from "expo-router/react-navigation";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import { topicInitial } from "@babillard/shared";
@@ -24,7 +24,7 @@ const VARIANTS: Record<Variant, TextStyle> = {
   small: { fontFamily: fonts.body, fontSize: 14, lineHeight: 20 },
 };
 
-export function T({ variant = "body", muted, style, ...props }: TextProps & { variant?: Variant; muted?: boolean }) {
+export function T({ variant = "body", muted, style, ...props }: TextProps & { variant?: Variant; muted?: boolean; ref?: Ref<ComponentRef<typeof Text>> }) {
   const theme = useTheme();
   const isHeader = variant === "display" || variant === "title" || variant === "heading";
   return <Text accessibilityRole={isHeader ? "header" : undefined} {...props} style={[VARIANTS[variant], { color: muted ? theme.muted : theme.ink }, style]} />;
@@ -111,7 +111,8 @@ export function Chip({ label, selected, onPress, disabled, role, accessibilityLa
         onPress();
       }}
       disabled={disabled}
-      hitSlop={4}
+      // 36dp tall plus this makes a 48dp target, without spacing chip rows further apart.
+      hitSlop={6}
       style={[look, popStyle]}
     >
       {text}
@@ -263,6 +264,28 @@ export function FormScreen({ children, gap = 16 }: { children: ReactNode; gap?: 
       </ScrollView>
     </KeyboardScreen>
   );
+}
+
+/**
+ * Moves the screen reader to the text this ref is on whenever `key` changes, such as a new step's title.
+ * Skips the first render, where the screen reader already starts at the top.
+ */
+export function useFocusOnChange(key: unknown) {
+  const ref = useRef<ComponentRef<typeof Text>>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    // A short wait, so the new text is on screen before focus goes to it.
+    const timer = setTimeout(() => {
+      const node = ref.current ? findNodeHandle(ref.current) : null;
+      if (node) AccessibilityInfo.setAccessibilityFocus(node);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return ref;
 }
 
 export function useKeyboardOpen(): boolean {

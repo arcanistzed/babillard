@@ -8,11 +8,12 @@ import { useAuth } from "@/auth";
 import { CityPicker } from "@/components/CityPicker";
 import { DateOfBirthField } from "@/components/DateOfBirthField";
 import { FieldPicker } from "@/components/FieldPicker";
+import { HowItWorks } from "@/components/HowItWorks";
 import { TermsAgreement } from "@/components/TermsAgreement";
 import { LookingForPicker } from "@/components/LookingForPicker";
 import { PhotoPicker, pickAndResizePhoto } from "@/components/PhotoPicker";
 import { useTheme } from "@/theme";
-import { ActionBar, Button, Chip, ChipRow, ErrorText, Field, KeyboardScreen, T, useKeyboardOpen } from "@/ui";
+import { ActionBar, Button, Chip, ChipRow, ErrorText, Field, KeyboardScreen, T, useFocusOnChange, useKeyboardOpen } from "@/ui";
 import { roleLabel, t } from "@/i18n";
 
 const STEP_COUNT = 5;
@@ -21,7 +22,12 @@ function StepProgress({ step }: { step: number }) {
   const theme = useTheme();
   const fill = useAnimatedStyle(() => ({ width: withTiming(`${((step + 1) / STEP_COUNT) * 100}%`, { duration: 220 }) }));
   return (
-    <View accessibilityRole="progressbar" accessibilityLabel={t(`Step ${step + 1} of ${STEP_COUNT}`, `Étape ${step + 1} sur ${STEP_COUNT}`)} style={[styles.progress, { backgroundColor: theme.line }]}>
+    <View
+      accessibilityRole="progressbar"
+      accessibilityLabel={t(`Step ${step + 1} of ${STEP_COUNT}`, `Étape ${step + 1} sur ${STEP_COUNT}`)}
+      accessibilityValue={{ min: 1, max: STEP_COUNT, now: step + 1 }}
+      style={[styles.progress, { backgroundColor: theme.line }]}
+    >
       <Animated.View style={[styles.progressFill, { backgroundColor: theme.accent }, fill]} />
     </View>
   );
@@ -44,6 +50,9 @@ export default function Onboard() {
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Saved but not yet handed to the app, so the explainer shows before the app takes over.
+  const [finished, setFinished] = useState<Me | null>(null);
+  const stepTitle = useFocusOnChange(step);
 
   const setLocation = useCallback((nextCity: string | null, nextCampus: string | null) => {
     setCityId(nextCity);
@@ -71,12 +80,14 @@ export default function Onboard() {
     try {
       const me = await api.put<Me>("/me/onboarding", { acceptedTerms: agreed, displayName: displayName.trim(), bio: bio.trim(), role, fields, lookingFor, dob, cityId, campusId });
       if (photoUri) await uploadAvatar(photoUri).catch(() => undefined);
-      setMe(photoUri ? await api.get<Me>("/me") : me);
+      setFinished(photoUri ? await api.get<Me>("/me") : me);
     } catch (caught) {
       setError(friendlyError(caught));
       setBusy(false);
     }
   }
+
+  if (finished) return <HowItWorks doneLabel={t("Start swiping", "Commencer")} onDone={() => setMe(finished)} />;
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -87,7 +98,7 @@ export default function Onboard() {
           <Animated.View key={step} entering={(goingBack ? FadeInLeft : FadeInRight).duration(220)} style={styles.step}>
             {step === 0 ? (
               <>
-                <T variant="title">{t("Who are you?", "Qui êtes-vous?")}</T>
+                <T ref={stepTitle} variant="title">{t("Who are you?", "Qui êtes-vous?")}</T>
                 <Field label={t("Your first name", "Votre prénom")} value={displayName} onChangeText={setDisplayName} autoComplete="given-name" maxLength={50} autoFocus />
                 <DateOfBirthField onChange={setDob} />
                 <TermsAgreement agreed={agreed} onChange={setAgreed} />
@@ -96,7 +107,7 @@ export default function Onboard() {
 
             {step === 1 ? (
               <>
-                <T variant="title">{t("What do you do?", "Que faites-vous?")}</T>
+                <T ref={stepTitle} variant="title">{t("What do you do?", "Que faites-vous?")}</T>
                 <ChipRow accessibilityRole="radiogroup">
                   {ROLES.map((value) => (
                     <Chip key={value} role="radio" label={roleLabel(value)} selected={role === value} onPress={() => setRole(value)} />
@@ -109,21 +120,21 @@ export default function Onboard() {
 
             {step === 2 ? (
               <>
-                <T variant="title">{t("What are you looking for?", "Que recherchez-vous?")}</T>
+                <T ref={stepTitle} variant="title">{t("What are you looking for?", "Que recherchez-vous?")}</T>
                 <LookingForPicker value={lookingFor} onChange={setLookingFor} />
               </>
             ) : null}
 
             {step === 3 ? (
               <>
-                <T variant="title">{t("Where can you meet people?", "Où pouvez-vous rencontrer des gens?")}</T>
+                <T ref={stepTitle} variant="title">{t("Where can you meet people?", "Où pouvez-vous rencontrer des gens?")}</T>
                 <CityPicker cityId={cityId} campusId={campusId} onChange={setLocation} />
               </>
             ) : null}
 
             {step === 4 ? (
               <>
-                <T variant="title">{t("Add a photo and a line about you", "Ajoutez une photo et une phrase sur vous")}</T>
+                <T ref={stepTitle} variant="title">{t("Add a photo and a line about you", "Ajoutez une photo et une phrase sur vous")}</T>
                 <T muted>{t("Optional.", "Facultatif.")}</T>
                 <PhotoPicker name={displayName} uri={photoUri} onPress={async () => setPhotoUri((await pickAndResizePhoto()) ?? photoUri)} />
                 <Field label={t("A line about you", "Une phrase sur vous")} value={bio} onChangeText={setBio} multiline maxLength={500} placeholder={t("Writing a thesis on rent control. Will trade coffee for arguments.", "Thèse sur le contrôle des loyers. J'échange café contre arguments.")} style={styles.bio} />
@@ -138,7 +149,7 @@ export default function Onboard() {
         {searchingForCity ? null : (
           <ActionBar>
             {step === STEP_COUNT - 1 ? (
-              <Button label={t("Start swiping", "Commencer")} onPress={finish} busy={busy} />
+              <Button label={t("Continue", "Continuer")} onPress={finish} busy={busy} />
             ) : (
               <Button label={t("Continue", "Continuer")} onPress={() => goTo(step + 1)} disabled={!canContinue} />
             )}
