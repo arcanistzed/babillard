@@ -274,6 +274,7 @@ conversations.get("/:id/ws", async (c) => {
   headers.delete("authorization");
   headers.set("x-user-id", user.id);
   headers.set("x-conversation-id", id);
+  headers.set("x-session-id", c.get("sessionId"));
   return c.env.CHAT_ROOM.getByName(id).fetch(new Request(c.req.raw.url, { headers }));
 });
 

@@ -94,7 +94,9 @@ export class ChatRoom extends DurableObject<Env> {
 
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
-    this.ctx.acceptWebSocket(server, [userId]);
+    // Tagged with the session too, so signing out can close just that phone's sockets.
+    const sessionId = request.headers.get("x-session-id");
+    this.ctx.acceptWebSocket(server, sessionId ? [userId, `session:${sessionId}`] : [userId]);
     server.serializeAttachment({ userId, conversationId } satisfies SocketAttachment);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -300,6 +302,19 @@ export class ChatRoom extends DurableObject<Env> {
         socket.close(4001, "Removed from conversation");
       } catch {
         // Already closed.
+      }
+    }
+  }
+
+  /** Closes the sockets opened with sessions that have ended, when someone signs out or retires a lost phone. */
+  kickSessions(sessionIds: string[]): void {
+    for (const sessionId of sessionIds) {
+      for (const socket of this.ctx.getWebSockets(`session:${sessionId}`)) {
+        try {
+          socket.close(4001, "Signed out");
+        } catch {
+          // Already closed.
+        }
       }
     }
   }

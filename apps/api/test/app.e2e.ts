@@ -7,7 +7,7 @@ import { NEWCOMER_SWIPES, ageOn } from "@babillard/shared";
 import { describe, expect, it } from "vitest";
 import { ApiError, Client, createPerson, type PersonSeed } from "../scripts/api-client.ts";
 import { canLinkInEmail, loginEmailContent } from "../src/lib/loginEmailContent.ts";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { generateDeviceKey, nearestCity, openMessage, sealMessage, searchCities, type Locality } from "@babillard/shared";
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,6 +92,18 @@ function d1(command: string): void {
     stdio: "pipe",
     env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
   });
+}
+
+/** Counts rows in the dev Worker's database, for state no endpoint shows. */
+function devDbCount(query: string, ...args: string[]): number {
+  const dir = join(apiDir, DEV_DB, "v3/d1/miniflare-D1DatabaseObject");
+  const file = readdirSync(dir).find((name) => name.endsWith(".sqlite") && name !== "metadata.sqlite");
+  const db = new DatabaseSync(join(dir, file!), { readOnly: true });
+  try {
+    return Number((db.prepare(query).get(...args) as { n: number }).n);
+  } finally {
+    db.close();
+  }
 }
 
 /** How many places in any cohort's storage still hold this person: waiting or grouped, left groups, and group rosters. */
@@ -192,6 +204,77 @@ describe("sign-in", () => {
     await client.post("/auth/logout");
     expect(await status(client.get("/me"))).toBe(401);
   });
+
+  it("counts code guesses sent all at once, and stops taking codes for an address after twenty wrong ones in a day", async () => {
+    const client = new Client(BASE);
+    const email = "daily-guesses@example.test";
+    const wrongFor = (code: string) => (code === "000000" ? "111111" : "000000");
+    // Three links, each sent eight wrong guesses at once. Only five count on each, so that's fifteen.
+    for (let link = 0; link < 3; link += 1) {
+      const { devCode } = await client.post("/auth/start", { email });
+      const guesses = await Promise.all(Array.from({ length: 8 }, () => status(client.post("/auth/verify", { email, code: wrongFor(devCode) }))));
+      expect(guesses.every((code) => code === 401)).toBe(true);
+    }
+    // Nineteen wrong, so the right code still works, and doesn't count as a wrong one.
+    const fourth = await client.post("/auth/start", { email });
+    for (let i = 0; i < 4; i += 1) expect(await status(client.post("/auth/verify", { email, code: wrongFor(fourth.devCode) }))).toBe(401);
+    expect((await client.post("/auth/verify", { email, code: fourth.devCode })).token).toBeTruthy();
+    // The twentieth wrong guess closes codes for the day. The emailed link still signs in.
+    const fifth = await client.post("/auth/start", { email });
+    expect(await status(client.post("/auth/verify", { email, code: wrongFor(fifth.devCode) }))).toBe(401);
+    await expect(client.post("/auth/verify", { email, code: fifth.devCode })).rejects.toMatchObject({ status: 401, body: { error: "use_link" } });
+    expect((await client.post("/auth/verify", { token: fifth.devToken })).token).toBeTruthy();
+  });
+
+  it("only signs in with a link on the phone that asked for it, and still takes links from older apps", async () => {
+    const client = new Client(BASE);
+    const verifier = randomBytes(32).toString("base64url");
+    const verifierHash = createHash("sha256").update(verifier).digest("hex");
+    const bound = await client.post("/auth/start", { email: "bound-link@example.test", verifierHash });
+    // Someone else's phone has no secret, or a different one.
+    await expect(client.post("/auth/verify", { token: bound.devToken })).rejects.toMatchObject({ status: 401, body: { error: "use_code" } });
+    await expect(client.post("/auth/verify", { token: bound.devToken, verifier: randomBytes(32).toString("base64url") })).rejects.toMatchObject({ status: 401, body: { error: "use_code" } });
+    expect((await client.post("/auth/verify", { token: bound.devToken, verifier })).token).toBeTruthy();
+
+    // The code still works anywhere.
+    const byCode = await client.post("/auth/start", { email: "bound-code@example.test", verifierHash });
+    expect((await client.post("/auth/verify", { email: "bound-code@example.test", code: byCode.devCode })).token).toBeTruthy();
+
+    // An older app sends no secret either way. A current app offering one for such a link didn't ask for it.
+    const old = await client.post("/auth/start", { email: "old-app-link@example.test" });
+    await expect(client.post("/auth/verify", { token: old.devToken, verifier })).rejects.toMatchObject({ status: 401, body: { error: "use_code" } });
+    expect((await client.post("/auth/verify", { token: old.devToken })).token).toBeTruthy();
+  });
+
+  it("closes the chat sockets and push token of the session signing out, and leaves the person's other phones alone", async () => {
+    const a = await person("new-york");
+    const b = await person("new-york");
+    const conversationId = await match(a, b, "walkable-cities");
+    const otherPhone = await new Client(BASE).signIn(a.email);
+    await a.post("/me/push-token", { token: "ExponentPushToken[signing-out-phone]", platform: "android" });
+    await otherPhone.post("/me/push-token", { token: "ExponentPushToken[staying-phone]", platform: "android" });
+    const leaving = await openSocket(a, conversationId);
+    const staying = await openSocket(otherPhone, conversationId);
+    const closed = new Promise<number>((resolve) => leaving.socket.addEventListener("close", (event) => resolve(event.code)));
+
+    await a.post("/auth/logout");
+    expect(await closed).toBe(4001);
+    expect(staying.socket.readyState).toBe(WebSocket.OPEN);
+    expect(devDbCount("SELECT count(*) AS n FROM push_tokens WHERE token = ?", "ExponentPushToken[signing-out-phone]")).toBe(0);
+    expect(devDbCount("SELECT count(*) AS n FROM push_tokens WHERE token = ?", "ExponentPushToken[staying-phone]")).toBe(1);
+    staying.socket.close();
+  });
+
+  it("closes a retired phone's chat sockets", async () => {
+    const a = await person("new-york");
+    const b = await person("new-york");
+    const conversationId = await match(a, b, "walkable-cities");
+    const lost = await new Client(BASE).signIn(a.email);
+    const lostSocket = await openSocket(lost, conversationId);
+    const closed = new Promise<number>((resolve) => lostSocket.socket.addEventListener("close", (event) => resolve(event.code)));
+    await a.post("/me/devices/retire", { publicKey: lost.device.publicKey, thisDevice: a.device.publicKey });
+    expect(await closed).toBe(4001);
+  });
 });
 
 describe("production settings", () => {
@@ -265,6 +348,18 @@ describe("production settings", () => {
     expect(statuses).toContain(429);
     expect(statuses.lastIndexOf(200)).toBeLessThan(statuses.indexOf(429));
     expect(sesRequests("limited-11@example.test")).toHaveLength(0);
+  });
+
+  it("caps the links one network can ask for in an hour, counting an IPv6 /64 as one network", async () => {
+    const start = (email: string, ip: string) =>
+      fetch(`${PROD}/auth/start`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": ip }, body: JSON.stringify({ email }) });
+    // Every address here is new to the per-minute limit, which counts them one by one.
+    const statuses: number[] = [];
+    for (let i = 1; i <= 21; i += 1) statuses.push((await start(`network-${i}@example.test`, `2001:db8:5:6::${i.toString(16)}`)).status);
+    expect(statuses.slice(0, 20).every((code) => code === 200)).toBe(true);
+    expect(statuses[20]).toBe(429);
+    expect(sesRequests("network-21@example.test")).toHaveLength(0);
+    expect((await start("other-network@example.test", "2001:db8:5:7::1")).status).toBe(200);
   });
 
   it("closes admin pages when Access is not configured", async () => {
