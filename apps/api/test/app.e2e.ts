@@ -3268,6 +3268,10 @@ describe("usage dashboard", () => {
     expect(overview).not.toMatch(/ style="/);
     expect(await adminPage("/admin?days=365")).toContain('<a href="/admin?days=365" aria-current="page">');
     expect(overview).toContain("Needs attention");
+    // The admin pages wear the app's fonts and colours, and the navigation marks where you are.
+    expect(overview).toContain("/site/fonts/bricolage-800.woff2");
+    expect(overview).toContain('<a href="/admin" aria-current="page">Overview</a>');
+    expect(await adminPage("/admin/server-errors")).toContain('<a href="/admin/server-errors" aria-current="page">Server errors</a>');
     // Today isn't over, so its point is drawn apart from the settled days.
     expect(overview).toContain('class="line partial"');
     expect(overview).toContain("so far");

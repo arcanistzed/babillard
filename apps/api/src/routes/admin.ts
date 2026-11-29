@@ -4,6 +4,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { html, raw } from "hono/html";
+import { contextStorage, getContext } from "hono/context-storage";
 import { createMiddleware } from "hono/factory";
 import { verifyWithJwks } from "hono/utils/jwt/jwt";
 import { getDb, schema } from "../db";
@@ -14,6 +15,7 @@ import { aiAvailable, draftForModerator, type PlaceChoice } from "../lib/ai";
 import { banUser, isUrgentReason, logModeration, REASON_LABELS, sendConductWarning } from "../lib/moderation";
 import { sendPush } from "../lib/push";
 import { CHART_STYLE } from "../lib/charts";
+import { BRAND_STYLE } from "../lib/page";
 import { renderOverview } from "../lib/dashboard";
 import { DAILY_METRICS, LEGACY_FINGERPRINT, loadOverview, parseRange } from "../lib/metrics";
 import type { AppEnv } from "../types";
@@ -45,74 +47,126 @@ const requireAccess = createMiddleware<AppEnv>(async (c, next) => {
   await next();
 });
 
+const NAV = [
+  ["/admin", "Overview"],
+  ["/admin/reports", "Reports"],
+  ["/admin/topics", "Topics"],
+  ["/admin/takeaways", "Takeaways"],
+  ["/admin/users", "People"],
+  ["/admin/history", "History"],
+  ["/admin/crashes", "Crashes"],
+  ["/admin/server-errors", "Server errors"],
+] as const;
+
+/** The section a path belongs to, for marking it in the navigation: /admin/users/abc is under People. */
+function currentSection(path: string): string {
+  const trimmed = path.replace(/\/+$/, "") || "/admin";
+  return NAV.map(([href]) => href).reduce((best, href) => (trimmed === href || (href !== "/admin" && trimmed.startsWith(`${href}/`)) ? href : best), "");
+}
+
+/**
+ * The admin pages wear the app's look (BRAND_STYLE: its fonts and colours) so moderating feels like the same
+ * product. Admin-only names (--bg, --urgent, --up…) map onto the app's palette, which the charts also use.
+ */
+const ADMIN_STYLE = `
+:root { --bg: var(--surface); --urgent: var(--danger); --up: var(--good); --down: var(--danger); --notice-bg: color-mix(in srgb, var(--danger) 12%, var(--surface)); --notice-ink: var(--danger); }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1rem/1.55 "Atkinson", system-ui, sans-serif; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:hover { color: var(--accent-hover); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 12px var(--gutter); background: var(--paper); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); font: 800 1.15rem/1 "Bricolage", system-ui, sans-serif; text-decoration: none; white-space: nowrap; }
+.brand:hover { color: var(--ink); }
+.brand img { border-radius: 8px; }
+.brand span { color: var(--muted); font-weight: 600; }
+.bar nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.bar nav a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 13px; border: 1.5px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--ink); font-weight: 700; font-size: 0.9rem; text-decoration: none; }
+.bar nav a:hover { border-color: var(--control); color: var(--ink); }
+.bar nav a[aria-current="page"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+main { max-width: 68rem; margin: 0 auto; padding: 28px var(--gutter) 72px; }
+h1, h2, h3 { font-family: "Bricolage", system-ui, sans-serif; letter-spacing: -0.015em; text-wrap: balance; }
+h1 { font-weight: 800; font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.05; margin: 0 0 20px; }
+h2 { font-weight: 800; font-size: 1.45rem; line-height: 1.2; margin: 44px 0 12px; }
+h3 { font-weight: 600; font-size: 1.1rem; margin: 26px 0 8px; }
+p { margin: 0 0 12px; }
+li::marker { color: var(--accent); }
+.muted { color: var(--muted); }
+.urgent { color: var(--urgent); font-weight: 700; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+article, fieldset { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; margin: 12px 0; }
+blockquote { margin: 10px 0; padding: 10px 14px; background: var(--paper); border-left: 4px solid var(--accent); border-radius: 0 10px 10px 0; }
+.notice { padding: 12px 16px; border-radius: 12px; background: var(--notice-bg); color: var(--notice-ink); font-weight: 700; }
+.chat { list-style: none; margin: 10px 0; padding: 10px 14px; background: var(--paper); border-radius: 12px; }
+.chat li { margin: 4px 0; }
+.chat .reported { font-weight: 700; color: var(--notice-ink); }
+button { display: inline-flex; align-items: center; min-height: 44px; margin: 4px 8px 4px 0; padding: 0 18px; border: 2px solid var(--control); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+button:hover { border-color: var(--ink); }
+button.danger { border-color: var(--danger); color: var(--danger); }
+button.danger:hover { background: var(--notice-bg); }
+input, textarea, select { min-height: 44px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { border-color: var(--accent); outline: none; }
+input[type="checkbox"] { min-height: 0; accent-color: var(--accent); }
+input[type="search"] { min-width: min(18rem, 100%); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; padding: 16px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+caption { text-align: left; padding: 4px 0 8px; }
+th { color: var(--muted); font-size: 0.875rem; font-weight: 700; }
+td, th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+tbody th { color: var(--ink); font-size: inherit; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; padding: 0; list-style: none; }
+@media (max-width: 48rem) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tiles li { padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.tiles li::marker { content: none; }
+.tiles strong { display: block; font: 800 2rem/1.1 "Bricolage", system-ui, sans-serif; font-variant-numeric: tabular-nums; margin-bottom: 2px; }
+.delta { font-size: 0.85rem; color: var(--muted); }
+.delta.up { color: var(--up); }
+.delta.down { color: var(--down); }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0 28px; }
+.range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 16px 0; }
+.range a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 13px; border: 1.5px solid var(--control); border-radius: 18px; color: var(--ink); font-weight: 700; font-size: 0.9rem; text-decoration: none; }
+.range a.plain { min-height: 0; padding: 0 4px; border: 0; color: var(--accent); text-decoration: underline; }
+.range a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.attention { padding: 14px 20px; background: var(--surface); border: 1px solid var(--line); border-left: 6px solid var(--accent); border-radius: 14px; }
+.attention h2 { margin: 0 0 6px; font-size: 1.15rem; }
+.attention ul { margin: 0; padding-left: 1.25rem; }
+.attention p { margin: 0; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--notice-bg); color: var(--notice-ink); font-size: 0.75rem; font-weight: 700; }
+.stack { display: grid; gap: 12px; }
+.stack label { display: grid; gap: 4px; font-weight: 700; }
+.stack .check { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; font-weight: 400; }
+pre { overflow-x: auto; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font-size: 0.8rem; }
+`;
+
 function page(title: string, body: unknown) {
+  const section = currentSection(getContext<AppEnv>().req.path);
   return html`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex" />
         <title>${title} · Babillard admin</title>
-        <style>
-          :root { color-scheme: light dark; --ink: #1f2430; --muted: #5f6675; --line: #d9dce3; --bg: #ffffff; --panel: #f4f5f8; --accent: #3b5bdb; --urgent: #b3261e; --notice-bg: #fdecea; --notice-ink: #8c1d18; --up: #1e7b34; --down: #b3261e; }
-          @media (prefers-color-scheme: dark) {
-            :root { --ink: #e4e6ee; --muted: #a2a8b8; --line: #3a3f4e; --bg: #15171c; --panel: #20232b; --accent: #8fa6ff; --urgent: #ff8a80; --notice-bg: #3d1f1d; --notice-ink: #ffb4ab; --up: #7dd99a; --down: #ff8a80; }
-          }
-          body { font: 15px/1.5 system-ui, sans-serif; max-width: 66rem; margin: 2rem auto; padding: 0 1rem; color: var(--ink); background: var(--bg); }
-          a { color: var(--accent); }
-          nav a { margin-right: 1rem; display: inline-block; }
-          article { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem 1rem; margin: 0.75rem 0; }
-          blockquote { margin: 0.5rem 0; padding-left: 0.75rem; border-left: 3px solid var(--line); color: var(--muted); }
-          button { margin-right: 0.5rem; padding: 0.35rem 0.75rem; }
-          dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
-          dd { margin: 0; font-variant-numeric: tabular-nums; }
-          .urgent { color: var(--urgent); font-weight: 700; }
-          .notice { padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: var(--notice-bg); color: var(--notice-ink); }
-          .chat { list-style: none; margin: 0.5rem 0; padding: 0.5rem 0.75rem; background: var(--panel); border-radius: 0.5rem; }
-          .chat li { margin: 0.2rem 0; }
-          .chat .reported { font-weight: 700; color: var(--notice-ink); }
-          .muted { color: var(--muted); }
-          .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-          .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; margin: 1rem 0; padding: 0; list-style: none; }
-          @media (max-width: 48rem) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-          .tiles li { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.6rem 0.8rem; background: var(--panel); }
-          .tiles strong { display: block; font-size: 1.75rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
-          .delta { font-size: 0.8rem; color: var(--muted); }
-          .delta.up { color: var(--up); }
-          .delta.down { color: var(--down); }
-          .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0 1.5rem; }
-          .range { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 1rem 0; }
-          .range a { padding: 0.2rem 0.7rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; }
-          .range a.plain { border: 0; padding: 0.2rem 0.2rem; text-decoration: underline; }
-          .range a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
-          .attention { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 0.5rem; padding: 0.5rem 1rem; }
-          .attention h2 { margin: 0.25rem 0; border: 0; padding: 0; font-size: 1.1rem; }
-          .attention ul { margin: 0.25rem 0; padding-left: 1.25rem; }
-          .attention p { margin: 0.25rem 0; }
-          .badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0 0.4rem; border-radius: 999px; background: var(--notice-bg); color: var(--notice-ink); }
-          h2 { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
-          table { border-collapse: collapse; width: 100%; }
-          caption { text-align: left; padding: 0.25rem 0; }
-          td, th { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); }
-          input[type="search"] { padding: 0.35rem 0.5rem; min-width: 18rem; }
-          .stack { display: grid; gap: 0.5rem; }
-          .stack label { display: grid; gap: 0.2rem; }
-          .stack input:not([type="checkbox"]), .stack textarea, .stack select { font: inherit; padding: 0.35rem 0.5rem; }
-          .stack .check { display: inline-flex; gap: 0.3rem; margin-right: 0.75rem; }
-          fieldset { border: 1px solid var(--line); border-radius: 0.5rem; }
-          pre { overflow-x: auto; font-size: 0.8rem; }
-          ${raw(CHART_STYLE)}
-        </style>
+        <link rel="icon" href="/site/icon.png" />
+        <style>${raw(BRAND_STYLE + ADMIN_STYLE + CHART_STYLE)}</style>
       </head>
       <body>
-        <nav><a href="/admin">Overview</a><a href="/admin/reports">Reports</a><a href="/admin/topics">Topics</a><a href="/admin/takeaways">Takeaways</a><a href="/admin/users">People</a><a href="/admin/history">History</a><a href="/admin/crashes">Crashes</a><a href="/admin/server-errors">Server errors</a></nav>
-        <h1>${title}</h1>
-        ${body}
+        <header class="bar">
+          <a class="brand" href="/admin"><img src="/site/icon.png" alt="" width="32" height="32" />Babillard <span>admin</span></a>
+          <nav aria-label="Admin">${NAV.map(([href, label]) => html`<a href="${href}" ${href === section ? html`aria-current="page"` : ""}>${label}</a>`)}</nav>
+        </header>
+        <main>
+          <h1>${title}</h1>
+          ${body}
+        </main>
       </body>
     </html>`;
 }
 
 const admin = new Hono<AppEnv>();
-admin.use("*", requireAccess, csrf());
+admin.use("*", contextStorage(), requireAccess, csrf());
 
 admin.get("/", async (c) => {
   const db = getDb(c.env);
@@ -236,7 +290,7 @@ admin.get("/reports", async (c) => {
       <form method="post" action="/admin/reports/${report.id}">
         <button name="action" value="resolved">Resolve</button>
         <button name="action" value="warned">Warn by email</button>
-        <button name="action" value="banned">Ban</button>
+        <button class="danger" name="action" value="banned">Ban</button>
       </form>
     </article>`;
   });
@@ -250,7 +304,7 @@ function confirmBanPage(name: string, action: string) {
       <form method="post" action="${action}">
         <input type="hidden" name="action" value="banned" />
         <input type="hidden" name="confirm" value="yes" />
-        <button>Yes, ban ${name}</button>
+        <button class="danger">Yes, ban ${name}</button>
       </form>
       <p><a href="/admin/reports">Cancel</a></p>`,
   );
@@ -360,14 +414,14 @@ admin.get("/users/:id", async (c) => {
           <dt>Reports filed</dt><dd>${counts.filed}</dd>
         </dl>
         ${row.user.status === "active"
-          ? html`<form method="post" action="/admin/users/${id}/ban"><button>Ban</button></form>`
+          ? html`<form method="post" action="/admin/users/${id}/ban"><button class="danger">Ban</button></form>`
           : row.user.status === "banned"
             ? html`<form method="post" action="/admin/users/${id}/unban"><button>Unban</button></form>`
             : ""}
         ${row.profile?.avatarKey
           ? html`<h2>Photo</h2>
               <p><img src="${avatarUrl(c.env, row.profile.avatarKey) ?? ""}" alt="" width="160" /></p>
-              <form method="post" action="/admin/users/${id}/remove-photo"><button>Remove photo</button></form>`
+              <form method="post" action="/admin/users/${id}/remove-photo"><button class="danger">Remove photo</button></form>`
           : ""}
         <h2>Reports about them</h2>
         ${reports.length
@@ -509,7 +563,7 @@ admin.get("/topics", async (c) => {
         </label>
         <p>
           <button name="action" value="approved">Approve</button>
-          <button name="action" value="rejected">Reject</button>
+          <button class="danger" name="action" value="rejected">Reject</button>
           ${aiAvailable(c.env) ? html`<a href="/admin/topics?draft=${topic.id}#topic-${topic.id}">Draft with AI</a>` : ""}
         </p>
       </form>
@@ -591,7 +645,7 @@ admin.get("/takeaways", async (c) => {
       <blockquote>${row.takeaway}</blockquote>
       <form method="post" action="/admin/takeaways/${row.meetupId}/${row.userId}">
         <button name="action" value="approved">Show on the topic page</button>
-        <button name="action" value="rejected">Reject</button>
+        <button class="danger" name="action" value="rejected">Reject</button>
       </form>
     </article>`,
   );

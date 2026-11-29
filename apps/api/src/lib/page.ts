@@ -16,13 +16,17 @@ const LEGAL_NAMES: Record<LegalPage, Record<Language, string>> = {
   safety: { en: "Safety", fr: "Sécurité" },
 };
 
-const STYLE = `
+/** The app's fonts and colours (apps/mobile/src/theme.ts) for the web. The public pages and the admin pages both start from it. */
+export const BRAND_STYLE = `
 @font-face { font-family: "Bricolage"; src: url("/site/fonts/bricolage-800.woff2") format("woff2"); font-weight: 800; font-display: swap; }
 @font-face { font-family: "Bricolage"; src: url("/site/fonts/bricolage-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Atkinson"; src: url("/site/fonts/atkinson-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Atkinson"; src: url("/site/fonts/atkinson-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
-:root { color-scheme: light dark; --paper: #EEF0F8; --surface: #FFFFFF; --ink: #15173D; --muted: #55597A; --line: #D5D8E8; --accent: #C7146F; --accent-hover: #A80F5C; --on-accent: #FFFFFF; --panel: #15173D; --on-panel: #EEF0F8; --gutter: clamp(16px, 4vw, 40px); }
-@media (prefers-color-scheme: dark) { :root { --paper: #13142E; --surface: #1E2045; --ink: #EEF0FA; --muted: #A9ADCB; --line: #34376B; --accent: #FF6AAE; --accent-hover: #FF8FC2; --on-accent: #15173D; --panel: #0B0C22; --on-panel: #EEF0FA; } }
+:root { color-scheme: light dark; --paper: #EEF0F8; --surface: #FFFFFF; --ink: #15173D; --muted: #55597A; --line: #D5D8E8; --control: #777CA0; --accent: #C7146F; --accent-hover: #A80F5C; --on-accent: #FFFFFF; --danger: #B3261E; --good: #0B6B4F; --panel: #15173D; --on-panel: #EEF0F8; --gutter: clamp(16px, 4vw, 40px); }
+@media (prefers-color-scheme: dark) { :root { --paper: #13142E; --surface: #1E2045; --ink: #EEF0FA; --muted: #A9ADCB; --line: #34376B; --control: #7F85BD; --accent: #FF6AAE; --accent-hover: #FF8FC2; --on-accent: #15173D; --danger: #FF8A80; --good: #6FE0B8; --panel: #0B0C22; --on-panel: #EEF0FA; } }
+`;
+
+const STYLE = `
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.0625rem/1.65 "Atkinson", system-ui, sans-serif; display: flex; flex-direction: column; min-height: 100vh; }
@@ -135,7 +139,7 @@ export function page(title: string, body: unknown, language: Language = "en", op
         <link rel="icon" href="/site/icon.png" />
         <link rel="apple-touch-icon" href="/site/icon.png" />
         <link rel="preload" href="/site/fonts/bricolage-800.woff2" as="font" type="font/woff2" crossorigin />
-        <style>${raw(STYLE + FLYER_STYLE)}</style>
+        <style>${raw(BRAND_STYLE + STYLE + FLYER_STYLE)}</style>
       </head>
       <body>
         <header class="bar">
