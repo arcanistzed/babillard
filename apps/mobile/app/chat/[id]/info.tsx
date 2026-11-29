@@ -79,8 +79,8 @@ export default function ChatInfo() {
     Alert.alert(
       t("End this chat?", "Mettre fin à cette discussion?"),
       t(
-        `Neither of you can write here anymore, and it leaves both your chats. ${name} won't be told or blocked, and you won't see each other in People again.`,
-        `Aucun de vous deux ne pourra plus écrire ici, et la discussion disparaîtra de vos discussions. Aucun avis ne sera envoyé à ${name}, et personne ne sera bloqué. Vous ne vous verrez plus dans Personnes.`,
+        `Neither of you can write here anymore, and it leaves both your chats. ${name} won't be told or blocked. You won't see each other in People for 30 days, and after that you'd both have to say yes again. To stay apart for good, block instead.`,
+        `Aucun de vous deux ne pourra plus écrire ici, et la discussion disparaîtra de vos discussions. Aucun avis ne sera envoyé à ${name}, et personne ne sera bloqué. Vous ne vous verrez plus dans Personnes pendant 30 jours; ensuite, il faudrait que vous disiez oui tous les deux. Pour ne plus jamais vous croiser, bloquez plutôt cette personne.`,
       ),
       [
         { text: t("Keep chatting", "Continuer"), style: "cancel" },

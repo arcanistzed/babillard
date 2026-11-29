@@ -1,0 +1,1 @@
+ALTER TABLE `matches` ADD `ended_at` integer;

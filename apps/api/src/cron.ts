@@ -3,7 +3,7 @@ import { deleteAccount } from "./lib/accounts";
 import { ALERT_MEMORY_MS, alertAdminOfErrors } from "./lib/alerts";
 import { continueCohortMoves } from "./lib/cohortMoves";
 import { sendEmail } from "./lib/email";
-import { releaseExpiredPairs } from "./lib/matches";
+import { releasePairs } from "./lib/matches";
 import { purgeChats } from "./lib/chatRooms";
 import { settleMeetup, withoutBlocksWithAny } from "./lib/meetupState";
 import { requiredYesSql } from "./lib/meetupSql";
@@ -76,8 +76,8 @@ async function nudgeMatches(env: Env, db: Db, now: number): Promise<number> {
 }
 
 async function expireMatches(env: Env, db: Db, now: number): Promise<number> {
-  // Matches that expired on an earlier sweep stop keeping the pair apart in People.
-  await releaseExpiredPairs(db);
+  // Matches that expired on an earlier sweep, or were ended 30 days ago, stop keeping the pair apart in People.
+  await releasePairs(db, now);
   const due = (await silentActiveMatches(db, lte(schema.matches.expiresAt, now), schema.matches.expiresAt, EXPIRE_BATCH)).filter(({ match, lastUserMessageAt }) => isMatchExpired({ ...match, lastUserMessageAt }, now));
   // A first message sent since the read above keeps the match.
   const stillSilent = sql`not exists (select 1 from conversations as said_c where said_c.id = ${schema.matches.conversationId} and said_c.last_user_message_at is not null)`;

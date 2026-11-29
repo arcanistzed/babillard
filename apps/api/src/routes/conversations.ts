@@ -274,7 +274,7 @@ conversations.post("/:id/leave", async (c) => {
 
 /**
  * Ends a one-on-one chat without a block. It closes for both people and leaves their chats, like an expired match.
- * The two stay apart in People, since one of them chose to stop. Nobody is notified. Safe to retry.
+ * The two stay apart in People for 30 days, since one of them chose to stop; after that both must swipe right again. Nobody is notified. Safe to retry.
  */
 conversations.post("/:id/end", async (c) => {
   const user = c.get("user");
@@ -285,7 +285,7 @@ conversations.post("/:id/end", async (c) => {
 
   const [match] = await db.select().from(schema.matches).where(eq(schema.matches.conversationId, id));
   if (!match || match.state !== "active") return c.json({ ok: true });
-  await db.update(schema.matches).set({ state: "ended" }).where(and(eq(schema.matches.id, match.id), eq(schema.matches.state, "active")));
+  await db.update(schema.matches).set({ state: "ended", endedAt: Date.now() }).where(and(eq(schema.matches.id, match.id), eq(schema.matches.state, "active")));
   const stub = c.env.CHAT_ROOM.getByName(id);
   await Promise.all([stub.kick(match.userA), stub.kick(match.userB)]);
   return c.json({ ok: true });

@@ -1,9 +1,10 @@
 import { ageOn, inAgeRange, topicPhrase, isMutualMatch, matchExpiresAt, matchOpenerMessage, orderedPair, peopleSwipeSchema, pickBilingualOpener, rankPeople, visibleLookingFor, type Field, type LookingFor, type PeopleSwipeResult, type PersonCard, type Role, UNDO_WINDOW_MS } from "@babillard/shared";
 import { requestLanguage } from "../lib/language";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { getDb, schema, type Db } from "../db";
 import { blockedWith } from "../lib/blocks";
+import { ENDED_PAIR_COOLDOWN_MS } from "../lib/matches";
 import { avatarUrl, jobOffsets } from "../lib/config";
 import { fail, parseJson } from "../lib/http";
 import { sendPush } from "../lib/push";
@@ -155,19 +156,25 @@ async function createMatch(env: Env, db: Db, a: string, b: string, topicId: stri
       .onConflictDoNothing(),
   ]);
   if (inserted.length === 0) {
-    // Two people whose match expired in silence can match again. The same chat opens again with a fresh countdown.
-    // A match closed by a block or a deleted account, or ended by one of the two, stays closed.
+    // Two people whose match expired in silence, or whose chat one of them ended 30 days ago, can match again.
+    // The same chat opens again, emptied, with a fresh countdown. A match closed by a block or a deleted account stays closed.
+    const reopenable = or(eq(schema.matches.state, "expired"), and(eq(schema.matches.state, "ended"), lte(schema.matches.endedAt, now - ENDED_PAIR_COOLDOWN_MS)));
     const revived = await db
       .update(schema.matches)
-      .set({ state: "active", topicId, createdAt: now, expiresAt: matchExpiresAt(now, jobOffsets(env)), nudgedAt: null })
-      .where(and(eq(schema.matches.userA, userA), eq(schema.matches.userB, userB), eq(schema.matches.state, "expired")))
+      .set({ state: "active", topicId, createdAt: now, expiresAt: matchExpiresAt(now, jobOffsets(env)), nudgedAt: null, endedAt: null })
+      .where(and(eq(schema.matches.userA, userA), eq(schema.matches.userB, userB), reopenable))
       .returning({ id: schema.matches.id });
     if (revived.length === 0) {
       // The other swipe in a simultaneous pair made the match, or it was closed for good.
       const [existing] = await db.select({ state: schema.matches.state }).from(schema.matches).where(and(eq(schema.matches.userA, userA), eq(schema.matches.userB, userB)));
       return existing?.state === "active" ? conversationId : null;
     }
-    await db.update(schema.conversations).set({ topicId }).where(eq(schema.conversations.id, conversationId));
+    await db.batch([
+      db.update(schema.conversations).set({ topicId, lastUserMessageAt: null }).where(eq(schema.conversations.id, conversationId)),
+      db.update(schema.conversationMembers).set({ joinedAt: now, lastReadAt: null, unreadCount: 0 }).where(eq(schema.conversationMembers.conversationId, conversationId)),
+    ]);
+    // An expired chat was emptied when it expired. An ended one still holds the old messages, which neither person could open any more.
+    await env.CHAT_ROOM.getByName(conversationId).purge();
   }
 
   const [topic] = topicId ? await db.select().from(schema.topics).where(eq(schema.topics.id, topicId)) : [];

@@ -528,6 +528,11 @@ describe("onboarding", () => {
     const onboarding = { displayName: "No Consent", bio: "", role: "other", fields: ["law"], lookingFor: ["friends"], dob: "1999-01-01", cityId: "toronto", campusId: null };
     expect(await status(noConsent.put("/me/onboarding", onboarding))).toBe(400);
     expect((await noConsent.put("/me/onboarding", { ...onboarding, acceptedTerms: true })).termsAccepted).toBe(true);
+    // Someone who agreed to an older version is asked again, and agreeing records the current one.
+    d1(`UPDATE users SET terms_version = '2026-11-13' WHERE id = '${noConsent.id}'`);
+    expect((await noConsent.get("/me")).termsAccepted).toBe(false);
+    expect((await noConsent.post("/me/accept-terms")).termsAccepted).toBe(true);
+    expect(d1Rows<{ terms_version: string }>(`SELECT terms_version FROM users WHERE id = '${noConsent.id}'`)[0]!.terms_version).toBe(LEGAL_VERSION);
 
     const unfinished = await new Client(BASE).signIn("no-location@example.test");
     expect(await status(unfinished.put("/me/location", { cityId: "toronto", campusId: null }))).toBe(403);
@@ -1995,7 +2000,7 @@ describe("undoing a swipe", () => {
 });
 
 describe("ending a chat", () => {
-  it("closes a one-on-one chat for both people, and keeps them apart in People", async () => {
+  it("closes a one-on-one chat for both people, and keeps them apart in People for 30 days", async () => {
     const a = await person("new-york");
     const b = await person("new-york");
     const conversationId = await match(a, b, "history-of-science");
@@ -2014,6 +2019,37 @@ describe("ending a chat", () => {
     expect((await b.get("/people")).map((card: any) => card.id)).not.toContain(a.id);
     expect(await b.post(`/people/${a.id}/swipe`, { direction: "right" })).toEqual({ matched: false, conversationId: null });
     expect(pushLog().filter((push) => push.data.id === conversationId && push.title !== "It's a match")).toHaveLength(0);
+
+    // Chats ended before end dates were recorded were promised to stay apart for good, so they never come back.
+    d1(`UPDATE matches SET ended_at = NULL WHERE conversation_id = '${conversationId}'`);
+    await sweep();
+    expect((await a.get("/people")).map((card: any) => card.id)).not.toContain(b.id);
+  });
+
+  it("lets the pair find each other again 30 days after the chat was ended, in an emptied chat", async () => {
+    const a = await person("oslo-12-no");
+    const b = await person("oslo-12-no");
+    const conversationId = await match(a, b, "history-of-science");
+    expect(await status(a.post(`/conversations/${conversationId}/messages`, { envelope: await a.seal(conversationId, "before the end") }))).toBe(200);
+    await b.post(`/conversations/${conversationId}/end`);
+
+    // Thirty days on, the sweep clears their old yeses and they appear in each other's People again.
+    d1(`UPDATE matches SET ended_at = ended_at - ${31 * 24 * 60 * 60 * 1000} WHERE conversation_id = '${conversationId}'`);
+    await sweep();
+    expect((await a.get("/people")).map((card: any) => card.id)).toContain(b.id);
+    expect((await b.get("/people")).map((card: any) => card.id)).toContain(a.id);
+
+    // One yes isn't enough: both have to say yes again.
+    expect((await a.post(`/people/${b.id}/swipe`, { direction: "right" })).matched).toBe(false);
+    expect(await b.post(`/people/${a.id}/swipe`, { direction: "right" })).toEqual({ matched: true, conversationId });
+
+    // The same chat opens with only the new match's message, no unread leftovers, and a fresh countdown.
+    const messages = await a.get(`/conversations/${conversationId}/messages`);
+    expect(messages).toHaveLength(1);
+    expect(messages[0].senderId).toBeNull();
+    const item = (await b.get("/conversations")).find((row: any) => row.id === conversationId);
+    expect(item.unreadCount).toBeLessThanOrEqual(1);
+    expect(item.expiresAt).toBeGreaterThan(Date.now());
   });
 
   it("only ends one-on-one chats, and only for the people in them", async () => {

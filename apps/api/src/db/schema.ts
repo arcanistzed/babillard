@@ -117,6 +117,8 @@ export const matches = sqliteTable(
     state: text("state", { enum: ["active", "expired", "closed", "ended"] }).notNull().default("active"),
     expiresAt: integer("expires_at").notNull(),
     nudgedAt: integer("nudged_at"),
+    /** When one of the two ended the chat. After ENDED_PAIR_COOLDOWN_MS the pair can find each other in People again. Null for chats ended before 2026-11-29, whose people were told they'd stay apart for good. */
+    endedAt: integer("ended_at"),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [
