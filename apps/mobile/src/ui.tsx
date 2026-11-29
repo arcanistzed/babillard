@@ -55,6 +55,8 @@ export function Button({ label, kind = "primary", busy, disabled, style, textCol
   return (
     <AnimatedPressable
       accessibilityRole="button"
+      // While busy it shows only a spinner, so without this a screen reader would say just "busy".
+      accessibilityLabel={label}
       accessibilityState={{ disabled: !!inactive, busy: !!busy }}
       disabled={inactive}
       onPressIn={(event) => {
@@ -196,10 +198,28 @@ export function Row({ label, onPress, role = "button", acts, danger, first }: { 
   );
 }
 
-/** A switch whose track shows up in both themes. The system's own one disappears on a dark background. */
+/**
+ * A labelled switch whose track shows up in both themes (the system's own one disappears on a dark background).
+ * The whole row toggles it, so the target is the row and not just the small switch.
+ */
 export function Toggle({ label, value, onValueChange, disabled }: { label: string; value: boolean; onValueChange: (value: boolean) => void; disabled?: boolean }) {
   const theme = useTheme();
-  return <Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} disabled={disabled} trackColor={{ false: theme.control, true: theme.accent }} thumbColor={Platform.OS === "android" ? "#FFFFFF" : undefined} />;
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value, disabled: !!disabled }}
+      disabled={disabled}
+      onPress={() => onValueChange(!value)}
+      style={styles.toggle}
+    >
+      <Text style={[VARIANTS.bodyBold, styles.toggleLabel, { color: theme.ink }]}>{label}</Text>
+      {/* The row takes the tap. Letting the switch take it too could toggle twice and cancel out. */}
+      <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        <Switch value={value} disabled={disabled} trackColor={{ false: theme.control, true: theme.accent }} thumbColor={Platform.OS === "android" ? "#FFFFFF" : undefined} />
+      </View>
+    </Pressable>
+  );
 }
 
 /** The buttons fixed under a form that scrolls, with a line so the form reads as going under them. */
@@ -223,6 +243,8 @@ export function Avatar({ name, url, size = 44, tint, topic }: { name: string; ur
 }
 
 const styles = StyleSheet.create({
+  toggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 48 },
+  toggleLabel: { flex: 1 },
   button: { minHeight: 52, paddingHorizontal: 20, borderRadius: 14, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   buttonLabel: { textAlign: "center" },
   loadError: { padding: 20, gap: 12 },

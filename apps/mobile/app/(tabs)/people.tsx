@@ -23,7 +23,7 @@ function PersonFlyer({ person }: { person: PersonCard }) {
   return (
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.ink }]}>
       {/* Scrolls up and down under the swipe, so nothing is cut off at large text sizes. */}
-      <ScrollView contentContainerStyle={styles.cardBody} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.cardBody} persistentScrollbar>
         <View style={styles.identity}>
           <Avatar name={person.displayName} url={person.avatarUrl} size={largeText ? 60 : 84} />
           <View style={styles.identityText}>

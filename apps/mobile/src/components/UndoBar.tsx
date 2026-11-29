@@ -1,7 +1,7 @@
 import { UNDO_SHOWN_MS } from "@babillard/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, StyleSheet, View } from "react-native";
-import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { api, friendlyError } from "@/api";
 import type { SwipeDirection } from "@/components/SwipeDeck";
 import { Button, T } from "@/ui";
@@ -87,7 +87,8 @@ export function UndoBar({ message, onUndo, onExpire }: { message: string; onUndo
   }, []);
 
   return (
-    <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)} style={styles.bar} accessibilityLiveRegion="polite">
+    // No fade-out: a fading bar still looks tappable but no longer takes taps, so a late Undo was silently lost.
+    <Animated.View entering={FadeIn.duration(150)} style={styles.bar} accessibilityLiveRegion="polite">
       <View style={styles.text}>
         <T variant="bodyBold" numberOfLines={2}>
           {message}

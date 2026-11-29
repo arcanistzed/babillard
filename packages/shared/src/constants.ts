@@ -17,7 +17,7 @@ export const DECK_PAGE_SIZE = 20;
 export const NEWCOMER_SWIPES = 20;
 export const PEOPLE_PAGE_SIZE = 20;
 /** How long the app offers to undo a swipe. */
-export const UNDO_SHOWN_MS = 5_000;
+export const UNDO_SHOWN_MS = 8_000;
 /** How long the server still takes an undo. It leaves room for a slow network after the app stops offering it. */
 export const UNDO_WINDOW_MS = 30_000;
 /** Messages per page of chat history. A shorter page means there are no more in that direction. */

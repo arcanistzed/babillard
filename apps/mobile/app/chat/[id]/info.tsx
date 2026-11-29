@@ -129,20 +129,30 @@ export default function ChatInfo() {
           const open = member.blockedByMe
             ? () => router.push({ pathname: "/report", params: { targetUserId: member.id, name: member.displayName, conversationId: id } })
             : () => router.push(`/member/${id}/${member.id}`);
-          return (
-            <Pressable
-              key={member.id}
-              disabled={isMe}
-              accessibilityRole={isMe ? "text" : "button"}
-              accessibilityHint={member.blockedByMe ? t("Report this person", "Signaler cette personne") : undefined}
-              onPress={open}
-              style={[styles.member, { borderBottomColor: theme.line }]}
-            >
+          const row = (
+            <>
               <Avatar name={member.displayName} url={member.avatarUrl} />
               <View style={styles.memberText}>
                 <T variant="bodyBold">{isMe ? t(`${member.displayName} (you)`, `${member.displayName} (vous)`) : member.displayName}</T>
                 {member.blockedByMe ? <T variant="small" muted>{t("Blocked. Tap to report.", "Personne bloquée. Touchez pour la signaler.")}</T> : null}
               </View>
+            </>
+          );
+          // Your own row opens nothing, so it isn't a button (a disabled Pressable still reads as clickable).
+          if (isMe) return (
+            <View key={member.id} style={[styles.member, { borderBottomColor: theme.line }]}>
+              {row}
+            </View>
+          );
+          return (
+            <Pressable
+              key={member.id}
+              accessibilityRole="button"
+              accessibilityHint={member.blockedByMe ? t("Report this person", "Signaler cette personne") : undefined}
+              onPress={open}
+              style={[styles.member, { borderBottomColor: theme.line }]}
+            >
+              {row}
             </Pressable>
           );
         })}
@@ -158,10 +168,7 @@ export default function ChatInfo() {
         </T>
       </View>
 
-      <View style={styles.setting}>
-        <T variant="bodyBold">{t("Mute notifications", "Couper les notifications")}</T>
-        <Toggle label={t("Mute notifications", "Couper les notifications")} value={mute.isPending ? mute.variables : detail.muted} onValueChange={(value) => mute.mutate(value)} />
-      </View>
+      <Toggle label={t("Mute notifications", "Couper les notifications")} value={mute.isPending ? mute.variables : detail.muted} onValueChange={(value) => mute.mutate(value)} />
 
       {detail.kind === "group" && detail.topic ? <Button label={t("Invite someone to this topic", "Inviter quelqu'un à ce sujet")} kind="secondary" onPress={() => inviteToTopic(detail.topic!)} /> : null}
       {error ? <ErrorText>{error}</ErrorText> : null}
@@ -183,5 +190,4 @@ const styles = StyleSheet.create({
   member: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth },
   memberText: { flex: 1 },
   notice: { gap: 6, padding: 14, borderWidth: 1, borderRadius: 12 },
-  setting: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44 },
 });

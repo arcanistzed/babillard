@@ -3,7 +3,7 @@ import type { ConversationDetail } from "@babillard/shared";
 import { useQuery } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Alert, FlatList, Pressable, ScrollView, StyleSheet, TextInput, View, type AccessibilityActionEvent, type AlertButton } from "react-native";
 import Animated, { FadeInUp } from "react-native-reanimated";
 import { api } from "@/api";
@@ -108,6 +108,7 @@ function Composer({ conversationId, openers, onSend }: { conversationId: string;
   const theme = useTheme();
   const bottomPadding = useBottomPadding();
   const [draft, setDraft] = useState("");
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
   const canSend = draft.trim().length > 0;
 
   const submit = () => {
@@ -117,9 +118,19 @@ function Composer({ conversationId, openers, onSend }: { conversationId: string;
   return (
     <View style={[styles.composerArea, { borderTopColor: theme.line, backgroundColor: theme.paper, paddingBottom: bottomPadding }]}>
       {openers.length > 0 ? (
-        <ScrollView horizontal persistentScrollbar contentContainerStyle={styles.openers} keyboardShouldPersistTaps="handled">
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.openers} keyboardShouldPersistTaps="handled">
           {openers.map((opener) => (
-            <Chip key={opener} role="button" label={opener} accessibilityLabel={t(`Send "${opener}"`, `Envoyer « ${opener} »`)} onPress={() => onSend(opener)} />
+            // Puts the line in the box to edit or send, so a stray tap doesn't send it.
+            <Chip
+              key={opener}
+              role="button"
+              label={opener}
+              accessibilityHint={t("Puts it in your message, ready to edit or send", "L'ajoute à votre message, prêt à modifier ou à envoyer")}
+              onPress={() => {
+                setDraft(opener);
+                input.current?.focus();
+              }}
+            />
           ))}
         </ScrollView>
       ) : null}
@@ -137,6 +148,7 @@ function Composer({ conversationId, openers, onSend }: { conversationId: string;
           </T>
         </Pressable>
         <TextInput
+          ref={input}
           value={draft}
           onChangeText={setDraft}
           placeholder={t("Write a message", "Écrire un message")}
@@ -280,7 +292,7 @@ export default function Chat() {
         options={{
           title: detail?.title ?? "",
           headerRight: () => (
-            <Pressable accessibilityRole="button" accessibilityLabel={t("About this chat", "À propos de cette discussion")} hitSlop={10} onPress={() => router.push(`/chat/${id}/info`)}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("About this chat", "À propos de cette discussion")} hitSlop={12} onPress={() => router.push(`/chat/${id}/info`)}>
               <Ionicons name="information-circle-outline" size={26} color={theme.ink} />
             </Pressable>
           ),
