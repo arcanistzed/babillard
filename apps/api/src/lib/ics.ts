@@ -1,5 +1,11 @@
+/** RFC 5545 text: line breaks become \n, and other control characters go, so nothing can start a new property. */
 function escapeText(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll(";", "\;").replaceAll(",", "\\,").replace(/\r?\n/g, "\\n");
+  return value
+    .replaceAll("\\", "\\\\")
+    .replaceAll(";", "\\;")
+    .replaceAll(",", "\\,")
+    .replace(/\r\n|\r|\n/g, "\\n")
+    .replace(/\p{Cc}/gu, "");
 }
 
 function formatUtc(ms: number): string {

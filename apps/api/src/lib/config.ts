@@ -18,8 +18,17 @@ export function meetupAnnounceCooldownMs(env: Env): number {
   return override(env.MEETUP_ANNOUNCE_COOLDOWN_MS, MEETUP_ANNOUNCE_COOLDOWN_MS);
 }
 
+/**
+ * Dev mode hands out sign-in codes and turns off limits. On the real site that would let anyone into
+ * any account, so it stays off there whatever DEV_MODE says.
+ */
 export function isDevMode(env: Env): boolean {
-  return env.DEV_MODE === "true";
+  if (env.DEV_MODE !== "true") return false;
+  if (env.PUBLIC_ORIGIN.replace(/\/+$/, "").toLowerCase() === "https://babillard.app") {
+    console.error(JSON.stringify({ event: "dev_mode_refused", origin: env.PUBLIC_ORIGIN }));
+    return false;
+  }
+  return true;
 }
 
 export function avatarUrl(env: Env, key: string | null | undefined): string | null {

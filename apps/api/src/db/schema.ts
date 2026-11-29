@@ -264,8 +264,10 @@ export const pushTokens = sqliteTable(
     token: text("token").primaryKey(),
     userId: text("user_id").notNull(),
     platform: text("platform", { enum: ["ios", "android"] }).notNull(),
+    /** The session that registered it, so signing out stops pushes to that phone. Null for tokens registered before this was kept. */
+    sessionId: text("session_id"),
   },
-  (t) => [index("push_tokens_user_idx").on(t.userId)],
+  (t) => [index("push_tokens_user_idx").on(t.userId), index("push_tokens_session_idx").on(t.sessionId)],
 );
 
 /**
@@ -300,12 +302,17 @@ export const magicLinks = sqliteTable(
     email: text("email").notNull(),
     tokenHash: text("token_hash").notNull().unique(),
     codeHash: text("code_hash").notNull(),
+    /** Wrong code guesses. A right one doesn't count. */
     attempts: integer("attempts").notNull().default(0),
     expiresAt: integer("expires_at").notNull(),
     usedAt: integer("used_at"),
     createdAt: integer("created_at").notNull(),
+    /** HMAC of the requesting network, for the per-network hourly cap. Never the address itself. */
+    ipHash: text("ip_hash"),
+    /** SHA-256 of a secret kept by the phone that asked. Its emailed link only works on that phone. Null from older apps. */
+    verifierHash: text("verifier_hash"),
   },
-  (t) => [index("magic_links_email_idx").on(t.email, t.createdAt), index("magic_links_created_idx").on(t.createdAt)],
+  (t) => [index("magic_links_email_idx").on(t.email, t.createdAt), index("magic_links_created_idx").on(t.createdAt), index("magic_links_ip_idx").on(t.ipHash, t.createdAt)],
 );
 
 /** What moderators did, and who did it. Rows are never updated or removed. */

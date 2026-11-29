@@ -3,10 +3,15 @@ import { ENDED_UP, FIELDS, GROUP_SIZES, LOOKING_FOR, MAX_AGE_YEARS, MEET_AGAIN, 
 
 export const emailSchema = z.string().trim().toLowerCase().email().max(254);
 
-export const authStartSchema = z.object({ email: emailSchema });
+/**
+ * `verifierHash` is the SHA-256, in hex, of a secret the asking phone keeps. Its emailed link then only
+ * signs in with that secret, so a link someone else asked for can't sign this phone into their account.
+ * Older apps leave it out.
+ */
+export const authStartSchema = z.object({ email: emailSchema, verifierHash: z.string().regex(/^[0-9a-f]{64}$/).optional() });
 
 export const authVerifySchema = z.union([
-  z.object({ token: z.string().min(20).max(200) }),
+  z.object({ token: z.string().min(20).max(200), verifier: z.string().min(20).max(200).optional() }),
   z.object({ email: emailSchema, code: z.string().regex(/^\d{6}$/) }),
 ]);
 
@@ -82,7 +87,13 @@ export const meetupProposalSchema = z
     startsAt: z.number().int().positive(),
     endsAt: z.number().int().positive(),
     venueKind: z.enum(VENUE_KINDS),
-    venueNote: z.string().trim().max(200).default(""),
+    /** One line: line breaks become spaces and other control characters go. It ends up in calendar files and pushes. */
+    venueNote: z
+      .string()
+      .trim()
+      .max(200)
+      .transform((note) => note.replace(/\s+/g, " ").replace(/\p{Cc}/gu, "").trim())
+      .default(""),
     /** Only group meetups take guests. A one-on-one meetup ignores this. */
     guestsWelcome: z.boolean().default(true),
     repeat: z.enum(MEETUP_REPEATS).default("none"),

@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import { html, raw } from "hono/html";
 import { LEGAL_PATHS, type Language, type LegalPage } from "../legal/content";
 import { SOURCE_URL } from "@babillard/shared";
@@ -87,6 +88,15 @@ export interface PageOptions {
 }
 
 const ORIGIN = "https://babillard.app";
+
+/**
+ * The nonce an inline script needs under the Content-Security-Policy set in index.ts:
+ * html`<script nonce="${scriptNonce(c)}">...</script>`. It's new for every request.
+ * Inline event handlers (onclick and the like) never run, so wire them up inside a script.
+ */
+export function scriptNonce(c: Context): string {
+  return c.get("secureHeadersNonce") ?? "";
+}
 
 /** Downloads the app on a phone. The file is no use on a computer, so there it goes to the home page's QR code. */
 export function appLink(language: Language, label: string, style = "") {

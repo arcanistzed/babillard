@@ -179,9 +179,15 @@ me.put("/avatar", async (c) => {
   return c.json({ avatarUrl: avatarUrl(c.env, key) });
 });
 
+/**
+ * A token belongs to a phone, not a person. When a phone signs into another account it registers the same
+ * token again, so the token moves to that account: pushes go to whoever is signed in there now. Moving one
+ * takes the token itself, which only the phone and the push service know. Signing out removes the token with
+ * its session, so a signed-out phone stops getting the account's pushes even if the app couldn't say so.
+ */
 me.post("/push-token", async (c) => {
   const input = await parseJson(c, pushTokenSchema);
-  const row = { token: input.token, platform: input.platform, userId: c.get("user").id };
+  const row = { token: input.token, platform: input.platform, userId: c.get("user").id, sessionId: c.get("sessionId") };
   await getDb(c.env).insert(schema.pushTokens).values(row).onConflictDoUpdate({ target: schema.pushTokens.token, set: row });
   return c.json({ ok: true });
 });

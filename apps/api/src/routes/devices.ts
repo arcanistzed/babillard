@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { getDb, schema } from "../db";
 import { fail, parseJson } from "../lib/http";
+import { closeSessionSockets } from "../lib/sockets";
 import { requireAuth } from "../middleware";
 import type { AppEnv } from "../types";
 
@@ -42,11 +43,16 @@ devices.post("/retire", async (c) => {
     .from(schema.deviceKeys)
     .where(and(eq(schema.deviceKeys.publicKey, publicKey), eq(schema.deviceKeys.userId, user.id), isNull(schema.deviceKeys.retiredAt)));
   if (!device) throw fail(404, "device_not_found");
-  await db.batch([
+  const [, ended] = await db.batch([
     db.update(schema.deviceKeys).set({ retiredAt: Date.now() }).where(eq(schema.deviceKeys.publicKey, publicKey)),
-    db.delete(schema.sessions).where(and(eq(schema.sessions.userId, user.id), ne(schema.sessions.id, c.get("sessionId")))),
+    db
+      .delete(schema.sessions)
+      .where(and(eq(schema.sessions.userId, user.id), ne(schema.sessions.id, c.get("sessionId"))))
+      .returning({ id: schema.sessions.id }),
     db.delete(schema.pushTokens).where(eq(schema.pushTokens.userId, user.id)),
   ]);
+  // The lost phone may still have chats open. Their sockets close with its session.
+  c.executionCtx.waitUntil(closeSessionSockets(c.env, db, user.id, ended.map((session) => session.id)));
   return c.json({ ok: true });
 });
 
