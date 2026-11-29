@@ -194,7 +194,7 @@ export type ReportReason = (typeof REPORT_REASONS)[number];
 export const SOURCE_URL = "https://github.com/arcanistzed/babillard";
 
 /** Bump this when the terms or policy change enough that people must agree again. */
-export const LEGAL_VERSION = "2026-11-13";
+export const LEGAL_VERSION = "2026-11-28";
 
 /** Android notification channels, so people can mute one kind of push and keep the others. The app creates them. */
 export const PUSH_CHANNELS = ["messages", "groups", "meetups"] as const;
