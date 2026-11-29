@@ -155,7 +155,7 @@ function openSocket(client: Client, conversationId: string): Promise<{ socket: W
   const url = `${BASE.replace("http", "ws")}/conversations/${conversationId}/ws`;
   const socket = new (WebSocket as any)(url, { headers: { authorization: `Bearer ${client.token}` } }) as WebSocket;
   const events: any[] = [];
-  socket.addEventListener("message", (event) => events.push(JSON.parse(String(event.data))));
+  socket.addEventListener("message", (event) => events.push(String(event.data) === "pong" ? "pong" : JSON.parse(String(event.data))));
   return new Promise((resolve, reject) => {
     socket.addEventListener("open", () => resolve({ socket, events }));
     socket.addEventListener("error", () => reject(new Error("socket failed")));
@@ -813,6 +813,17 @@ describe("chat", () => {
     socketB.socket.close();
   });
 
+  it("answers a heartbeat ping without treating it as a message", async () => {
+    const a = await person("new-york");
+    const b = await person("new-york");
+    const conversationId = await match(a, b, "sociolinguistics");
+    const { socket, events } = await openSocket(a, conversationId);
+    socket.send("ping");
+    await waitFor(async () => events, (seen) => seen.includes("pong"), "pong");
+    expect(events.filter((event) => event !== "pong")).toEqual([]);
+    socket.close();
+  });
+
   it("never gives the server or push services the text of a message", async () => {
     const a = await person("new-york", { displayName: "Secret Keeper" });
     const b = await person("new-york");
@@ -931,6 +942,23 @@ describe("chat", () => {
     const all = await a.get(`/conversations/${conversationId}/messages`);
     const older = await a.get(`/conversations/${conversationId}/messages?before=${all[all.length - 1].seq}`);
     expect(older.length).toBe(all.length - 1);
+  });
+
+  it("pages forward from the newest message a phone has", async () => {
+    const a = await person("new-york");
+    const b = await person("new-york");
+    const conversationId = await match(a, b, "translation-and-world-literature");
+    await a.say(conversationId, "before the gap");
+    const seen = await b.get(`/conversations/${conversationId}/messages`);
+    const newest = seen[seen.length - 1].seq;
+    expect(await b.get(`/conversations/${conversationId}/messages?after=${newest}`)).toEqual([]);
+
+    for (let i = 0; i < 3; i += 1) await a.say(conversationId, `gap ${i}`);
+    const missed = await b.get(`/conversations/${conversationId}/messages?after=${newest}`);
+    expect(missed.length).toBe(3);
+    expect(missed.map((message: any) => message.seq)).toEqual([...missed.map((message: any) => message.seq)].sort((x, y) => x - y));
+    expect(missed.every((message: any) => message.seq > newest)).toBe(true);
+    expect((await b.get(`/conversations/${conversationId}/messages?after=0`)).length).toBe(seen.length + 3);
   });
 });
 

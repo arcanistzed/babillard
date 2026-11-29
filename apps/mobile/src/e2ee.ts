@@ -22,6 +22,8 @@ const restoredName = (userId: string) => `babillard.restored-keys.${userId}`;
 const random = (length: number) => Crypto.getRandomBytes(length);
 
 let current: { userId: string; key: Promise<DeviceKey> } | null = null;
+/** Reading keys, kept in memory so opening each message doesn't go back to secure storage. */
+let reading: { userId: string; keys: Promise<DeviceKey[]> } | null = null;
 
 async function loadOrCreate(userId: string): Promise<DeviceKey> {
   const stored = await SecureStore.getItemAsync(storageName(userId));
@@ -46,6 +48,7 @@ export function ensureDeviceKey(userId: string): Promise<DeviceKey> {
 /** On sign-out the key stays on the phone, so signing back in keeps the history readable. */
 export function forgetLoadedKey(): void {
   current = null;
+  reading = null;
   forgetPairKeys();
 }
 
@@ -73,9 +76,17 @@ async function restoredKeys(userId: string): Promise<DeviceKey[]> {
   return stored ? (JSON.parse(stored) as string[]).map((secret) => deviceKeyFromSecret(fromBase64(secret))) : [];
 }
 
-/** Every key this phone can read with, its own first. */
-export async function readingKeys(userId: string): Promise<DeviceKey[]> {
-  return [await ensureDeviceKey(userId), ...(await restoredKeys(userId))];
+/** Every key this phone can read with, its own first. Loaded once, until sign-out or a restore changes them. */
+export function readingKeys(userId: string): Promise<DeviceKey[]> {
+  if (reading?.userId !== userId) {
+    const own = ensureDeviceKey(userId);
+    const keys = (async () => [await own, ...(await restoredKeys(userId))])();
+    reading = { userId, keys };
+    keys.catch(() => {
+      if (reading?.keys === keys) reading = null;
+    });
+  }
+  return reading.keys;
 }
 
 export async function saveBackupFile(userId: string, passphrase: string): Promise<string> {
@@ -92,6 +103,7 @@ export async function restoreFromBackup(userId: string, fileText: string, passph
   const known = new Set([current.publicKey, ...existing.map((key) => key.publicKey)]);
   const added = secrets.map(deviceKeyFromSecret).filter((key) => !known.has(key.publicKey));
   await SecureStore.setItemAsync(restoredName(userId), JSON.stringify([...existing, ...added].map((key) => toBase64(key.secretKey))));
+  reading = null;
   return true;
 }
 

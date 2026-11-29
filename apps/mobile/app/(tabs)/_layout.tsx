@@ -16,7 +16,7 @@ function TabIcon({ name, color, size }: { name: ComponentProps<typeof Ionicons>[
 export default function TabsLayout() {
   const theme = useTheme();
   const { fontScale } = useWindowDimensions();
-  const inbox = useQuery({ queryKey: ["inbox"], queryFn: () => api.get<InboxItem[]>("/conversations"), refetchInterval: 30_000 });
+  const inbox = useQuery({ queryKey: ["inbox"], queryFn: () => api.get<InboxItem[]>("/conversations"), refetchInterval: 60_000 });
   const unread = inbox.data?.reduce((total, item) => total + item.unreadCount, 0) ?? 0;
 
   return (

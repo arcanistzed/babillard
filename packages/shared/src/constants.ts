@@ -20,6 +20,8 @@ export const PEOPLE_PAGE_SIZE = 20;
 export const UNDO_SHOWN_MS = 5_000;
 /** How long the server still takes an undo. It leaves room for a slow network after the app stops offering it. */
 export const UNDO_WINDOW_MS = 30_000;
+/** Messages per page of chat history. A shorter page means there are no more in that direction. */
+export const MESSAGE_PAGE_SIZE = 50;
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;

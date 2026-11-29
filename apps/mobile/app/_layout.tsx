@@ -3,14 +3,15 @@ import { AtkinsonHyperlegible_700Bold } from "@expo-google-fonts/atkinson-hyperl
 import { BricolageGrotesque_600SemiBold } from "@expo-google-fonts/bricolage-grotesque/600SemiBold";
 import { BricolageGrotesque_800ExtraBold } from "@expo-google-fonts/bricolage-grotesque/800ExtraBold";
 import type { PushData } from "@babillard/shared";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import NetInfo from "@react-native-community/netinfo";
+import { focusManager, onlineManager, QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useFonts } from "expo-font";
 import * as Notifications from "expo-notifications";
 import { Stack, router, usePathname, useSegments, type ErrorBoundaryProps } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useEffect } from "react";
-import { StyleSheet, useColorScheme, View } from "react-native";
+import { useEffect, useRef } from "react";
+import { AppState, StyleSheet, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { AuthProvider, useAuth } from "@/auth";
 import { UpdateRequired, useAppUpdate, useUpdateOffer } from "@/components/AppUpdate";
@@ -44,6 +45,15 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 10_000 } },
 });
 
+// React Native has no window focus or online events, so React Query is told when the app comes
+// to the foreground and when the connection returns. Polling stops in the background, and stale
+// screens refetch when the app or the network comes back.
+focusManager.setEventListener((setFocused) => {
+  const subscription = AppState.addEventListener("change", (state) => setFocused(state === "active"));
+  return () => subscription.remove();
+});
+onlineManager.setEventListener((setOnline) => NetInfo.addEventListener((state) => setOnline(state.isConnected !== false)));
+
 const SIGNED_OUT_ROUTES = new Set(["sign-in", "check-inbox", "auth"]);
 
 /** Sends people to the one place they belong: sign-in, onboarding, or the app. */
@@ -66,21 +76,75 @@ function useRouteGuard() {
     } else if (!me.termsAccepted) {
       if (first !== "agree") router.replace("/agree");
     } else if (inSignedOutRoute || first === "onboard" || first === "agree" || first === undefined) {
-      router.replace(takeLink() ?? "/deck");
+      const link = takeLink();
+      // A chat or meetup from a notification opens over the deck, so going back lands somewhere.
+      if (link && !link.startsWith("/t/")) {
+        router.replace("/deck");
+        router.push(link);
+      } else {
+        router.replace(link ?? "/deck");
+      }
     }
   }, [ready, me, unreachable, segments, pathname]);
 }
 
+/** Notification taps already acted on, so the tap that launched the app isn't handled by both the listener and the launch check. */
+const handledResponses = new Set<string>();
+
+function pushPath(response: Notifications.NotificationResponse | null): string | null {
+  if (!response) return null;
+  const key = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+  if (handledResponses.has(key)) return null;
+  handledResponses.add(key);
+  const data = response.notification.request.content.data as Partial<PushData> | undefined;
+  if (!data?.id) return null;
+  return data.screen === "meetup" ? `/meetup/${data.id}` : `/chat/${data.id}`;
+}
+
+/**
+ * Opens the chat or meetup a notification was about. Before sign-in and setup are done, the link
+ * waits with the route guard, which goes there instead of the deck once they are.
+ */
 function usePushRouting() {
+  const { ready, me } = useAuth();
+  const queryClient = useQueryClient();
+  const setUp = ready && Boolean(me?.onboarded && me.termsAccepted);
+  const setUpRef = useRef(setUp);
+  useEffect(() => {
+    setUpRef.current = setUp;
+  }, [setUp]);
+
   useEffect(() => {
     const open = (response: Notifications.NotificationResponse | null) => {
-      const data = response?.notification.request.content.data as Partial<PushData> | undefined;
-      if (!data?.id) return;
-      router.push(data.screen === "meetup" ? `/meetup/${data.id}` : `/chat/${data.id}`);
+      const path = pushPath(response);
+      if (!path) return;
+      if (setUpRef.current) router.push(path);
+      else keepLink(path);
     };
-    const subscription = Notifications.addNotificationResponseReceivedListener(open);
-    return () => subscription.remove();
-  }, []);
+    const tapped = Notifications.addNotificationResponseReceivedListener(open);
+    // A message arriving while the app is open changes the inbox's unread counts.
+    const received = Notifications.addNotificationReceivedListener(() => void queryClient.invalidateQueries({ queryKey: ["inbox"] }));
+    return () => {
+      tapped.remove();
+      received.remove();
+    };
+  }, [queryClient]);
+
+  // A tap that launched the app can land before the listener above exists. It's checked once setup
+  // is done, which is after the route guard has sent them to the deck, so the chat opens on top of it.
+  useEffect(() => {
+    if (!setUp) return;
+    let cancelled = false;
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        const path = cancelled ? null : pushPath(response);
+        if (path) router.push(path);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [setUp]);
 }
 
 function Navigator() {

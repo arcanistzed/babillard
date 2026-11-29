@@ -10,6 +10,7 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "test": "vitest run",
     "release:android": "node scripts/release-android.ts",
     "update:android": "node scripts/update-android.ts"
   },
@@ -18,10 +19,12 @@
     "@expo-google-fonts/atkinson-hyperlegible": "^0.4.0",
     "@expo-google-fonts/bricolage-grotesque": "^0.4.0",
     "@expo/vector-icons": "^15.0.2",
+    "@react-native-community/netinfo": "12.0.1",
     "@tanstack/react-query": "^5.90.0",
     "expo": "~58.0.23",
     "expo-application": "~58.1.2",
     "expo-calendar": "~58.0.6",
+    "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.15",
     "expo-crypto": "~58.0.7",
     "expo-dev-client": "~58.0.18",
@@ -56,7 +59,8 @@
     "@types/react": "~19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-expo": "^58.0.4",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.0"
   },
   "expo": {
     "install": {

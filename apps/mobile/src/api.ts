@@ -22,10 +22,31 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let response: Response;
+/** A request on a dead connection can otherwise hang for minutes before the phone gives up on it. */
+const DEFAULT_TIMEOUT_MS = 20_000;
+const UPLOAD_TIMEOUT_MS = 90_000;
+
+export interface RequestOptions {
+  timeoutMs?: number;
+}
+
+/** fetch that gives up after `timeoutMs`. Giving up, like any other failure to connect, is the "network" error. */
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    response = await fetch(`${BASE_URL}${path}`, {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch {
+    throw new ApiError(0, "network");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function request<T>(method: string, path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+  const response = await fetchWithTimeout(
+    `${BASE_URL}${path}`,
+    {
       method,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -33,10 +54,9 @@ export async function request<T>(method: string, path: string, body?: unknown): 
         "accept-language": languageTag,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-  } catch {
-    throw new ApiError(0, "network");
-  }
+    },
+    options.timeoutMs,
+  );
   const payload = (await response.json().catch(() => ({}))) as { error?: string };
   if (!response.ok) {
     // A rejected code or link says nothing about the session this device already has.
@@ -47,19 +67,23 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>("GET", path),
-  post: <T>(path: string, body: unknown = {}) => request<T>("POST", path, body),
-  put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
-  delete: <T>(path: string, body?: unknown) => request<T>("DELETE", path, body),
+  get: <T>(path: string, options?: RequestOptions) => request<T>("GET", path, undefined, options),
+  post: <T>(path: string, body: unknown = {}, options?: RequestOptions) => request<T>("POST", path, body, options),
+  put: <T>(path: string, body: unknown, options?: RequestOptions) => request<T>("PUT", path, body, options),
+  delete: <T>(path: string, body?: unknown, options?: RequestOptions) => request<T>("DELETE", path, body, options),
 };
 
 export async function uploadAvatar(uri: string): Promise<void> {
   const file = await (await fetch(uri)).blob();
-  const response = await fetch(`${BASE_URL}/me/avatar`, {
-    method: "PUT",
-    headers: { "content-type": "application/octet-stream", ...(sessionToken ? { authorization: `Bearer ${sessionToken}` } : {}) },
-    body: file,
-  });
+  const response = await fetchWithTimeout(
+    `${BASE_URL}/me/avatar`,
+    {
+      method: "PUT",
+      headers: { "content-type": "application/octet-stream", ...(sessionToken ? { authorization: `Bearer ${sessionToken}` } : {}) },
+      body: file,
+    },
+    UPLOAD_TIMEOUT_MS,
+  );
   if (!response.ok) throw new ApiError(response.status, "upload_failed");
 }
 
