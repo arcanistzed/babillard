@@ -1783,7 +1783,6 @@ describe("ending a chat", () => {
     const a = await person("new-york");
     const b = await person("new-york");
     const conversationId = await match(a, b, "history-of-science");
-    await a.say(conversationId, "hi");
 
     await a.post(`/conversations/${conversationId}/end`);
     for (const client of [a, b]) expect((await client.get("/conversations")).map((row: any) => row.id)).not.toContain(conversationId);
