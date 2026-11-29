@@ -7,7 +7,7 @@ import { avatarUrl } from "../lib/config";
 import { fail, parseJson } from "../lib/http";
 import { newId } from "../lib/tokens";
 import { requireAuth } from "../middleware";
-import { cohortName, joinCohort } from "./deck";
+import { continueCohortMove, MOVE_TOPICS_PER_REQUEST, startCohortMove } from "../lib/cohortMoves";
 import type { AppEnv, UserRow } from "../types";
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
@@ -60,29 +60,6 @@ function imageExtension(bytes: Uint8Array): string | null {
   const text = String.fromCharCode(...bytes.slice(0, 12));
   if (text.startsWith("RIFF") && text.slice(8) === "WEBP") return "webp";
   return null;
-}
-
-const MAX_TOPICS_CARRIED_TO_NEW_CITY = 100;
-
-/** Someone's picks follow them, so they count toward groups in the new city, and stop waiting in the old one. */
-async function rejoinCohorts(env: Env, userId: string, cityId: string, oldCityId: string | null): Promise<void> {
-  const db = getDb(env);
-  const picks = await db
-    .select({ topic: schema.topics, stance: schema.topicSwipes.stance })
-    .from(schema.topicSwipes)
-    .innerJoin(schema.topics, eq(schema.topics.id, schema.topicSwipes.topicId))
-    .where(and(eq(schema.topicSwipes.userId, userId), eq(schema.topicSwipes.direction, "right"), inArray(schema.topics.status, ["seeded", "approved"])))
-    .orderBy(desc(schema.topicSwipes.createdAt))
-    .limit(MAX_TOPICS_CARRIED_TO_NEW_CITY);
-  for (const { topic, stance } of picks) {
-    try {
-      // Only waiting is undone there. A group they're in stays theirs.
-      if (oldCityId) await env.COHORT.getByName(cohortName(topic.id, oldCityId)).leave(userId);
-      await joinCohort(env, { userId, cityId, topic, stance });
-    } catch (error) {
-      console.error(JSON.stringify({ event: "cohort_rejoin_failed", topicId: topic.id, error: String(error) }));
-    }
-  }
 }
 
 const CONTENT_TYPES: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
@@ -155,11 +132,13 @@ me.put("/profile", async (c) => {
   const db = getDb(c.env);
   const location = cityId ? { cityId, campusId: campusId ?? null } : null;
   if (location) await requireLocation(db, location.cityId, location.campusId);
+  const moved = location !== null && user.cityId !== location.cityId;
   await db.batch([
     db.update(schema.profiles).set(profile).where(eq(schema.profiles.userId, user.id)),
     db.update(schema.users).set(location ?? { cityId: user.cityId, campusId: user.campusId }).where(eq(schema.users.id, user.id)),
+    ...(moved ? [(await startCohortMove(db, user.id, user.cityId, location.cityId, Date.now())).statement] : []),
   ]);
-  if (location && user.cityId !== location.cityId) c.executionCtx.waitUntil(rejoinCohorts(c.env, user.id, location.cityId, user.cityId));
+  if (moved) c.executionCtx.waitUntil(continueCohortMove(c.env, user.id, MOVE_TOPICS_PER_REQUEST));
   return c.json(await loadMe(c.env, { ...user, ...location }));
 });
 
@@ -170,8 +149,12 @@ me.put("/location", async (c) => {
   const input = await parseJson(c, locationSchema);
   const db = getDb(c.env);
   await requireLocation(db, input.cityId, input.campusId);
-  const [updated] = await db.update(schema.users).set({ cityId: input.cityId, campusId: input.campusId }).where(eq(schema.users.id, user.id)).returning();
-  if (user.cityId !== input.cityId) c.executionCtx.waitUntil(rejoinCohorts(c.env, user.id, input.cityId, user.cityId));
+  const moved = user.cityId !== input.cityId;
+  const [[updated]] = await db.batch([
+    db.update(schema.users).set({ cityId: input.cityId, campusId: input.campusId }).where(eq(schema.users.id, user.id)).returning(),
+    ...(moved ? [(await startCohortMove(db, user.id, user.cityId, input.cityId, Date.now())).statement] : []),
+  ]);
+  if (moved) c.executionCtx.waitUntil(continueCohortMove(c.env, user.id, MOVE_TOPICS_PER_REQUEST));
   return c.json(await loadMe(c.env, updated!));
 });
 

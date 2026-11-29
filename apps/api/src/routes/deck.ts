@@ -4,6 +4,7 @@ import { cohortName } from "../lib/cohorts";
 import { localizeTopic, requestLanguage, type Language } from "../lib/language";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { alias } from "drizzle-orm/sqlite-core";
 import { getDb, schema, type Db } from "../db";
 import { fail, parseJson } from "../lib/http";
 import { newId } from "../lib/tokens";
@@ -18,9 +19,9 @@ export { cohortName };
 /** Adds someone to a topic's cohort. Returns the group conversation they landed in, if any. */
 export async function joinCohort(
   env: Env,
-  args: { userId: string; cityId: string; topic: { id: string; kind: "interest" | "question"; title: string; fr?: { title: string } | null }; stance: "for" | "against" | "unsure" | null },
+  args: { userId: string; cityId: string; cityName?: string; topic: { id: string; kind: "interest" | "question"; title: string; fr?: { title: string } | null }; stance: "for" | "against" | "unsure" | null },
 ): Promise<string | null> {
-  const [city] = await getDb(env).select({ name: schema.localities.name }).from(schema.localities).where(eq(schema.localities.id, args.cityId));
+  const [city] = args.cityName ? [{ name: args.cityName }] : await getDb(env).select({ name: schema.localities.name }).from(schema.localities).where(eq(schema.localities.id, args.cityId));
   return env.COHORT.getByName(cohortName(args.topic.id, args.cityId)).join({
     userId: args.userId,
     stance: args.stance,
@@ -92,8 +93,9 @@ async function topicStats(db: Db, cityId: string, ids: string[]) {
   return { stanceCounts, held, outcomeCounts };
 }
 
-function topicCard(topic: Topic, nearbyCount: number, stats: Awaited<ReturnType<typeof topicStats>>, language: Language): TopicCard {
-  const { title, blurb } = localizeTopic(topic, language);
+function topicCard(topic: Pick<Topic, "id" | "kind" | "title" | "blurb" | "fieldTags" | "fr" | "status">, nearbyCount: number, stats: Awaited<ReturnType<typeof topicStats>>, language: Language): TopicCard {
+  // Cards don't show openers, so the deck doesn't load them.
+  const { title, blurb } = localizeTopic({ ...topic, openers: [] }, language);
   const held = stats.held.get(topic.id) ?? 0;
   const outcomes = stats.outcomeCounts.get(topic.id);
   return {
@@ -120,23 +122,35 @@ deck.get("/topics", async (c) => {
   const [home] = await db.select({ region: schema.localities.region, countryCode: schema.localities.countryCode }).from(schema.localities).where(eq(schema.localities.id, user.cityId!));
   const places = placesFor(user.cityId!, home);
 
+  // The topics this person can see and hasn't answered yet.
+  const t = schema.topics;
+  const mine = alias(swipes, "mine");
+  const answered = and(eq(mine.topicId, t.id), eq(mine.userId, user.id));
+  const unanswered = and(
+    isNull(mine.userId),
+    or(isNull(t.place), inArray(t.place, places)),
+    or(inArray(t.status, ["seeded", "approved"]), and(eq(t.status, "pending"), eq(t.createdBy, user.id))),
+  );
+
   const [candidates, cohorts, profile, swiped] = await Promise.all([
     db
-      .select({ topic: schema.topics })
-      .from(schema.topics)
-      .leftJoin(swipes, and(eq(swipes.topicId, schema.topics.id), eq(swipes.userId, user.id)))
-      .where(
-        and(
-          isNull(swipes.userId),
-          or(isNull(schema.topics.place), inArray(schema.topics.place, places)),
-          or(inArray(schema.topics.status, ["seeded", "approved"]), and(eq(schema.topics.status, "pending"), eq(schema.topics.createdBy, user.id))),
-        ),
-      ),
+      .select({ id: t.id, kind: t.kind, title: t.title, blurb: t.blurb, fieldTags: t.fieldTags, fr: t.fr, status: t.status, starter: t.starter })
+      .from(t)
+      .leftJoin(mine, answered)
+      .where(unanswered),
+    // Only those topics are counted, not every topic people in the city joined.
     db
       .select({ topicId: swipes.topicId, count: sql<number>`count(*)` })
       .from(swipes)
       .innerJoin(schema.users, eq(schema.users.id, swipes.userId))
-      .where(and(eq(swipes.direction, "right"), eq(schema.users.cityId, user.cityId!), eq(schema.users.status, "active")))
+      .where(
+        and(
+          eq(swipes.direction, "right"),
+          eq(schema.users.cityId, user.cityId!),
+          eq(schema.users.status, "active"),
+          inArray(swipes.topicId, db.select({ id: t.id }).from(t).leftJoin(mine, answered).where(unanswered)),
+        ),
+      )
       .groupBy(swipes.topicId),
     db.select({ fields: schema.profiles.fields }).from(schema.profiles).where(eq(schema.profiles.userId, user.id)),
     db.select({ count: sql<number>`count(*)` }).from(swipes).where(eq(swipes.userId, user.id)),
@@ -145,7 +159,7 @@ deck.get("/topics", async (c) => {
   const nearby = new Map(cohorts.map((row) => [row.topicId, row.count]));
   const group = FIELD_GROUPS.find((entry) => entry.id === c.req.query("group"));
   const inGroup = (topic: { fieldTags: string[] }) => !group || topic.fieldTags.some((tag) => (group.fields as readonly string[]).includes(tag));
-  const withCohorts = candidates.filter(({ topic }) => inGroup(topic)).map(({ topic }) => ({ ...topic, cohortSize: nearby.get(topic.id) ?? 0 }));
+  const withCohorts = candidates.filter(inGroup).map((topic) => ({ ...topic, cohortSize: nearby.get(topic.id) ?? 0 }));
   // Someone's own suggestion is promised to appear right away, so it never competes on ranking.
   const ownPending = withCohorts.filter((topic) => topic.status === "pending");
   const ranked = [

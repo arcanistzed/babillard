@@ -3,11 +3,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NEWCOMER_SWIPES, ageOn } from "@babillard/shared";
+import { LEGAL_VERSION, NEWCOMER_SWIPES, ageOn } from "@babillard/shared";
 import { describe, expect, it } from "vitest";
 import { ApiError, Client, createPerson, type PersonSeed } from "../scripts/api-client.ts";
 import { canLinkInEmail, loginEmailContent } from "../src/lib/loginEmailContent.ts";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { generateDeviceKey, nearestCity, openMessage, sealMessage, searchCities, type Locality } from "@babillard/shared";
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,6 +92,17 @@ function d1(command: string): void {
     stdio: "pipe",
     env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
   });
+}
+
+/** Runs SQL on the dev database and returns the last statement's rows. */
+function d1Rows<T = Record<string, unknown>>(command: string): T[] {
+  const output = execFileSync(join(apiDir, "../../node_modules/.bin/wrangler"), ["d1", "execute", "babillard", "--local", "--persist-to", DEV_DB, "--json", "--command", command], {
+    cwd: apiDir,
+    stdio: "pipe",
+    env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
+  });
+  const results = JSON.parse(output.toString()) as { results: T[] }[];
+  return results.at(-1)?.results ?? [];
 }
 
 /** How many places in any cohort's storage still hold this person: waiting or grouped, left groups, and group rosters. */
@@ -884,6 +895,32 @@ describe("automatic groups", () => {
     expect((await people[8]!.get(`/conversations/${secondGroup}`)).members).toHaveLength(4);
   });
 
+  it("forms a group behind more than a page of banned people at the front of the waiting list", async () => {
+    const topicId = "bilingualism-and-the-brain";
+    const crowd = Array.from({ length: 92 }, (_, i) => ({ id: `crowd_u${i}`, token: `crowd-token-${i}-${randomBytes(8).toString("hex")}` }));
+    const now = Date.now();
+    const values = (rows: string[]) => rows.join(", ");
+    // Written straight to the database, since signing up 92 people through the API takes too long.
+    d1(
+      `INSERT INTO users (id, email, dob, city_id, status, onboarded_at, terms_version, terms_accepted_at, last_active_at, created_at) VALUES ${values(crowd.map((p) => `('${p.id}', '${p.id}@example.test', '1995-01-01', 'denver-co-us', 'active', ${now}, '${LEGAL_VERSION}', ${now}, ${now}, ${now})`))}; ` +
+        `INSERT INTO profiles (user_id, display_name, role, fields, looking_for) VALUES ${values(crowd.map((p) => `('${p.id}', 'Crowd', 'grad', '["economics"]', '["learning"]')`))}; ` +
+        `INSERT INTO sessions (id, user_id, expires_at) VALUES ${values(crowd.map((p) => `('${createHash("sha256").update(p.token).digest("hex")}', '${p.id}', ${now + 86_400_000})`))}; ` +
+        // Everyone in the crowd blocks everyone else in it, so they wait without forming groups of their own.
+        `INSERT INTO blocks (blocker_id, blocked_id, created_at) SELECT a.id, b.id, ${now} FROM users a JOIN users b ON a.id < b.id WHERE a.id LIKE 'crowd_u%' AND b.id LIKE 'crowd_u%'`,
+    );
+    for (const p of crowd) {
+      const response = await fetch(`${BASE}/deck/topics/${topicId}/swipe`, { method: "POST", headers: { authorization: `Bearer ${p.token}`, "content-type": "application/json" }, body: JSON.stringify({ direction: "right" }) });
+      expect(response.status).toBe(200);
+    }
+    d1("UPDATE users SET status = 'banned' WHERE id LIKE 'crowd_u%'; DELETE FROM blocks WHERE blocker_id LIKE 'crowd_u%'");
+
+    const locals = await Promise.all(Array.from({ length: 3 }, () => person("denver-co-us")));
+    let groupId: string | null = null;
+    for (const client of locals) groupId = (await client.post(`/deck/topics/${topicId}/swipe`, { direction: "right" })).groupConversationId ?? groupId;
+    expect(groupId).not.toBeNull();
+    expect((await locals[0]!.get(`/conversations/${groupId}`)).members).toHaveLength(3);
+  }, 240_000);
+
   it("keeps cities apart", async () => {
     const topicId = "science-fiction-as-philosophy";
     const toronto = await Promise.all(Array.from({ length: 2 }, () => person("toronto")));
@@ -1086,6 +1123,24 @@ describe("moving city", () => {
     expect((await mover.get(`/conversations/${groupId}`)).members).toHaveLength(3);
     // Toronto's row and its group roster. Nothing left in Boston.
     expect(cohortRowsFor(mover.id)).toBe(2);
+  });
+
+  it("moves more topics than the request does, and the sweep moves the rest", async () => {
+    // In ID order, which is the order a move takes. The last two are past what the request itself moves.
+    const topicIds = ["aging-and-longevity-science", "ai-safety-and-governance", "algorithms-and-complexity", "alternative-schools", "ancient-philosophy", "animal-cognition", "architecture-and-the-built-environment", "astronomy-for-amateurs", "astrophysics-and-cosmology", "batteries-and-the-materials-they-need"];
+    const mover = await person("chicago-il-us");
+    for (const topicId of topicIds) await mover.post(`/deck/topics/${topicId}/swipe`, { direction: "right" });
+    expect(cohortRowsFor(mover.id)).toBe(topicIds.length);
+    await mover.put("/me/location", { cityId: "seattle-wa-us", campusId: null });
+    await sleep(1500);
+    await sweep();
+
+    const locals = await Promise.all(Array.from({ length: 2 }, () => person("seattle-wa-us")));
+    let groupId: string | null = null;
+    for (const client of locals) groupId = (await client.post(`/deck/topics/${topicIds.at(-1)}/swipe`, { direction: "right" })).groupConversationId ?? groupId;
+    expect((await mover.get(`/conversations/${groupId}`)).members).toHaveLength(3);
+    // Seattle's rows and one group roster. Nothing left in Chicago.
+    expect(cohortRowsFor(mover.id)).toBe(topicIds.length + 1);
   });
 });
 
@@ -1454,7 +1509,7 @@ describe("meetups", () => {
     const a = await person("new-york");
     const b = await person("new-york");
     const stranger = await person("new-york");
-    const conversationId = await match(a, b, "urban-planning");
+    const conversationId = await match(a, b, "urban-history");
     const meetup = await a.post(`/meetups?conversationId=${conversationId}`, proposal());
     expect(await status(stranger.get(`/meetups/${meetup.id}`))).toBe(404);
     expect(await status(stranger.post(`/meetups/${meetup.id}/respond`, { response: "yes" }))).toBe(404);
@@ -1689,8 +1744,32 @@ describe("silent matches", () => {
     const detail = await a.get(`/conversations/${conversationId}`);
     expect(detail.expiresAt).toBeGreaterThan(Date.now());
     expect((await b.get("/conversations")).map((row: any) => row.id)).toContain(conversationId);
+    // The expired chat was cleared, so only the new match's opener is there.
+    expect(await a.get(`/conversations/${conversationId}/messages`)).toHaveLength(1);
     await a.say(conversationId, "hello again");
     await waitFor(async () => pushLog().filter((push) => push.title === "It's a match" && push.data.id === conversationId), (rows) => rows.length === 2, "second match push");
+  });
+
+  it("nudges and expires a due match even when more than a batch of older silent matches aren't due", async () => {
+    // Older than any real match, already nudged, and far from expiring, so neither job is due for them.
+    const rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250)";
+    d1(
+      `${rows} INSERT INTO conversations (id, kind, created_at) SELECT 'starve_c' || i, 'direct', 1 FROM n; ` +
+        `${rows} INSERT INTO matches (id, user_a, user_b, conversation_id, state, expires_at, nudged_at, created_at) SELECT 'starve_m' || i, 'starve_a' || i, 'starve_b' || i, 'starve_c' || i, 'active', 9000000000000000, 1, 1 FROM n`,
+    );
+    try {
+      const a = await person("new-york");
+      const b = await person("new-york");
+      const conversationId = await match(a, b, "urban-history");
+      await sleep(2300);
+      await sweep();
+      await waitFor(async () => pushLog().filter((push) => push.title === "Your match is about to expire" && push.data.id === conversationId), (rows) => rows.length === 1, "nudge");
+      await sleep(2000);
+      await sweep();
+      await waitFor(() => a.get("/conversations"), (rows: any[]) => !rows.some((row) => row.id === conversationId), "expiry");
+    } finally {
+      d1("DELETE FROM matches WHERE id LIKE 'starve_m%'; DELETE FROM conversations WHERE id LIKE 'starve_c%'");
+    }
   });
 
   it("leaves a match alone once someone has written", async () => {
@@ -2154,6 +2233,15 @@ describe("moderation", () => {
     expect(history).toContain("resolved");
     expect(history).toContain("unbanned");
     expect(history).toContain(`/admin/users/${target.id}`);
+  });
+
+  it("drops push tickets too old to have a receipt, and keeps ones whose receipt isn't ready", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    d1(`INSERT INTO push_tickets (id, token, created_at) VALUES ('ticket-stale', 'ExponentPushToken[stale]', ${Date.now() - 2 * day}), ('ticket-fresh', 'ExponentPushToken[fresh]', ${Date.now()})`);
+    await sweep();
+    const left = d1Rows<{ id: string }>("SELECT id FROM push_tickets WHERE id LIKE 'ticket-%' ORDER BY id").map((row) => row.id);
+    d1("DELETE FROM push_tickets WHERE id LIKE 'ticket-%'");
+    expect(left).toEqual(["ticket-fresh"]);
   });
 
   it("removes closed reports and moderation history after two years, and keeps open reports", async () => {

@@ -118,7 +118,7 @@ auth.post("/verify", limitByIp("SIGN_IN_VERIFY_LIMIT"), async (c) => {
   const domain = institutionDomain(email);
   await db
     .insert(schema.users)
-    .values({ id: newId(), email, verifiedInstitution: domain !== null, institutionDomain: domain, createdAt: now })
+    .values({ id: newId(), email, verifiedInstitution: domain !== null, institutionDomain: domain, createdAt: now, lastActiveAt: now })
     .onConflictDoNothing();
   const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email));
   if (!user) throw fail(500, "user_missing");

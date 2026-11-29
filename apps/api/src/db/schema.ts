@@ -18,7 +18,7 @@ export const users = sqliteTable(
     language: text("language", { enum: ["en", "fr"] }).notNull().default("en"),
     termsVersion: text("terms_version"),
     termsAcceptedAt: integer("terms_accepted_at"),
-    /** Updated at most daily. Accounts unused for two years are removed. */
+    /** Set when the account is created, then updated at most daily. Accounts unused for two years are removed. */
     lastActiveAt: integer("last_active_at"),
     inactivityWarnedAt: integer("inactivity_warned_at"),
     createdAt: integer("created_at").notNull(),
@@ -102,7 +102,7 @@ export const peopleSwipes = sqliteTable(
     viaTopicId: text("via_topic_id"),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.fromUser, t.toUser] })],
+  (t) => [primaryKey({ columns: [t.fromUser, t.toUser] }), index("people_swipes_to_idx").on(t.toUser)],
 );
 
 export const matches = sqliteTable(
@@ -122,22 +122,28 @@ export const matches = sqliteTable(
     uniqueIndex("matches_pair_idx").on(t.userA, t.userB),
     index("matches_conversation_idx").on(t.conversationId),
     index("matches_sweep_idx").on(t.state, t.createdAt),
+    index("matches_expiry_idx").on(t.state, t.expiresAt),
+    index("matches_user_b_idx").on(t.userB),
   ],
 );
 
-export const conversations = sqliteTable("conversations", {
-  id: text("id").primaryKey(),
-  kind: text("kind", { enum: ["direct", "group"] }).notNull(),
-  topicId: text("topic_id"),
-  localityId: text("locality_id"),
-  lastMessagePreview: text("last_message_preview"),
-  lastMessagePreviewFr: text("last_message_preview_fr"),
-  lastMessageEnvelope: text("last_message_envelope", { mode: "json" }).$type<Envelope>(),
-  lastMessageSenderId: text("last_message_sender_id"),
-  lastMessageAt: integer("last_message_at"),
-  lastUserMessageAt: integer("last_user_message_at"),
-  createdAt: integer("created_at").notNull(),
-});
+export const conversations = sqliteTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: ["direct", "group"] }).notNull(),
+    topicId: text("topic_id"),
+    localityId: text("locality_id"),
+    lastMessagePreview: text("last_message_preview"),
+    lastMessagePreviewFr: text("last_message_preview_fr"),
+    lastMessageEnvelope: text("last_message_envelope", { mode: "json" }).$type<Envelope>(),
+    lastMessageSenderId: text("last_message_sender_id"),
+    lastMessageAt: integer("last_message_at"),
+    lastUserMessageAt: integer("last_user_message_at"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("conversations_topic_idx").on(t.topicId, t.kind)],
+);
 
 export const conversationMembers = sqliteTable(
   "conversation_members",
@@ -176,7 +182,7 @@ export const meetups = sqliteTable(
     announcedAt: integer("announced_at"),
     createdAt: integer("created_at").notNull(),
   },
-  (t) => [index("meetups_conversation_idx").on(t.conversationId), index("meetups_sweep_idx").on(t.state, t.startsAt), index("meetups_series_idx").on(t.repeat, t.endsAt)],
+  (t) => [index("meetups_conversation_idx").on(t.conversationId), index("meetups_sweep_idx").on(t.state, t.startsAt), index("meetups_series_idx").on(t.repeat, t.endsAt), index("meetups_next_idx").on(t.nextMeetupId)],
 );
 
 /** Who has invited a guest to a meetup, so the chat hears about it once per person. */
@@ -262,6 +268,20 @@ export const pushTokens = sqliteTable(
   (t) => [index("push_tokens_user_idx").on(t.userId)],
 );
 
+/**
+ * Expo's tickets for sent pushes. Expo only says a phone uninstalled the app in the receipt, which is ready some
+ * minutes later, so the cron sweep reads receipts for these and removes tokens that stopped working.
+ */
+export const pushTickets = sqliteTable(
+  "push_tickets",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("push_tickets_created_idx").on(t.createdAt)],
+);
+
 /** `id` is the SHA-256 of the bearer token, so a database leak does not leak live sessions. */
 export const sessions = sqliteTable(
   "sessions",
@@ -316,6 +336,25 @@ export const clientErrors = sqliteTable(
     createdAt: integer("created_at").notNull(),
   },
   (t) => [index("client_errors_created_idx").on(t.createdAt)],
+);
+
+/**
+ * A city change whose waiting lists are still being moved. Each topic takes a few Durable Object calls, so the request
+ * that changed the city moves only the first few, and the cron sweep moves the rest in topic order.
+ */
+export const cohortMoves = sqliteTable(
+  "cohort_moves",
+  {
+    userId: text("user_id").primaryKey(),
+    /** Cities whose waiting lists this person still has to leave: the one they moved from, and any before it not yet left. */
+    fromCityIds: text("from_city_ids", { mode: "json" }).$type<string[]>().notNull(),
+    /** Topics with IDs up to this one are done. */
+    afterTopicId: text("after_topic_id").notNull().default(""),
+    /** When the city last changed. A newer change starts the move over, and work on the older one stops. */
+    startedAt: integer("started_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("cohort_moves_updated_idx").on(t.updatedAt)],
 );
 
 /** A phone's public key. The private half never leaves the phone. */

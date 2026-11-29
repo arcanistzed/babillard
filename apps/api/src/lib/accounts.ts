@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { blockedEmailTombstone, deletedEmail, releaseUnblockedTombstones } from "./blocks";
+import { emptyGroups, purgeChats } from "./chatRooms";
 import { cohortsHolding, forgetInCohorts } from "./cohorts";
 import { settleUpcomingMeetups } from "./meetupState";
 
@@ -46,6 +47,7 @@ export async function deleteAccount(env: Env, id: string): Promise<void> {
     db.delete(schema.meetupOutcomes).where(eq(schema.meetupOutcomes.userId, id)),
     db.delete(schema.meetupInvites).where(eq(schema.meetupInvites.userId, id)),
     db.delete(schema.pushTokens).where(eq(schema.pushTokens.userId, id)),
+    db.delete(schema.cohortMoves).where(eq(schema.cohortMoves.userId, id)),
     db.delete(schema.deviceKeys).where(eq(schema.deviceKeys.userId, id)),
     db.delete(schema.sessions).where(eq(schema.sessions.userId, id)),
     db.delete(schema.profiles).where(eq(schema.profiles.userId, id)),
@@ -63,4 +65,10 @@ export async function deleteAccount(env: Env, id: string): Promise<void> {
   // One-on-one chats are closed above and are left alone.
   for (const conversationId of conversationIds) await settleUpcomingMeetups(env, db, conversationId);
   await forgetInCohorts(env, id, cohorts);
+  // Nobody can open their one-on-one chats again, closed above, or groups they were the last one in.
+  const direct = await db
+    .select({ id: schema.matches.conversationId })
+    .from(schema.matches)
+    .where(or(eq(schema.matches.userA, id), eq(schema.matches.userB, id)));
+  await purgeChats(env, [...new Set([...direct.map((row) => row.id), ...(await emptyGroups(db, conversationIds))])].filter((conversationId) => conversationIds.includes(conversationId)));
 }

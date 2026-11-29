@@ -53,34 +53,54 @@ function toMessage(row: MessageRow): ChatMessage {
 export class ChatRoom extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => {
-      this.ctx.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS messages (
-          seq INTEGER PRIMARY KEY AUTOINCREMENT,
-          id TEXT NOT NULL UNIQUE,
-          sender_id TEXT,
-          body TEXT NOT NULL,
-          body_fr TEXT,
-          kind TEXT NOT NULL,
-          meetup_id TEXT,
-          created_at INTEGER NOT NULL,
-          client_id TEXT
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS messages_client_idx ON messages (sender_id, client_id) WHERE client_id IS NOT NULL;
-      `);
-      // Rooms created before French was added lack this column.
-      if (!this.ctx.storage.sql.exec("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'body_fr'").toArray().length) {
-        this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN body_fr TEXT");
+    ctx.blockConcurrencyWhile(async () => this.migrate());
+  }
+
+  /** Creates the tables, and brings ones from older rooms up to date. Also runs after purge, which removes them. */
+  private migrate(): void {
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        sender_id TEXT,
+        body TEXT NOT NULL,
+        body_fr TEXT,
+        kind TEXT NOT NULL,
+        meetup_id TEXT,
+        created_at INTEGER NOT NULL,
+        client_id TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS messages_client_idx ON messages (sender_id, client_id) WHERE client_id IS NOT NULL;
+    `);
+    // Rooms created before French was added lack this column.
+    if (!this.ctx.storage.sql.exec("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'body_fr'").toArray().length) {
+      this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN body_fr TEXT");
+    }
+    if (!this.ctx.storage.sql.exec("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'actor_id'").toArray().length) {
+      this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN actor_id TEXT");
+    }
+    // Messages from before encryption were plain text, and shouldn't sit readable on the server.
+    if (!this.ctx.storage.kv.get("plaintext_removed")) {
+      this.ctx.storage.sql.exec(`DELETE FROM messages WHERE kind = 'text' AND body NOT LIKE '{"v":1,%'`);
+      this.ctx.storage.kv.put("plaintext_removed", true);
+    }
+  }
+
+  /**
+   * Deletes everything this room stores and closes its sockets, for a chat nobody can open again: a one-on-one match
+   * that expired or closed, or a group with nobody left in it. A match that expired can be made again, and its chat
+   * then starts over empty.
+   */
+  async purge(): Promise<void> {
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.close(4001, "Conversation closed");
+      } catch {
+        // Already closed.
       }
-      if (!this.ctx.storage.sql.exec("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'actor_id'").toArray().length) {
-        this.ctx.storage.sql.exec("ALTER TABLE messages ADD COLUMN actor_id TEXT");
-      }
-      // Messages from before encryption were plain text, and shouldn't sit readable on the server.
-      if (!this.ctx.storage.kv.get("plaintext_removed")) {
-        this.ctx.storage.sql.exec(`DELETE FROM messages WHERE kind = 'text' AND body NOT LIKE '{"v":1,%'`);
-        this.ctx.storage.kv.put("plaintext_removed", true);
-      }
-    });
+    }
+    await this.ctx.storage.deleteAll();
+    this.migrate();
   }
 
   /** The Worker has already authenticated the user and checked membership. */

@@ -1,21 +1,27 @@
-import { GROUP_MEETUP_CONFIRM_YES, MEETUP_REPEAT_MS, isCheckinDue, isMatchExpired, isNudgeDue, isProposalStale, isReminderDue, pickBilingualOpener } from "@babillard/shared";
+import { MEETUP_REPEAT_MS, isCheckinDue, isMatchExpired, isNudgeDue, isProposalStale, isReminderDue, pickBilingualOpener } from "@babillard/shared";
 import { deleteAccount } from "./lib/accounts";
+import { continueCohortMoves } from "./lib/cohortMoves";
 import { sendEmail } from "./lib/email";
 import { releaseExpiredPairs } from "./lib/matches";
+import { purgeChats } from "./lib/chatRooms";
 import { settleMeetup, withoutBlocksWithAny } from "./lib/meetupState";
-import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
+import { requiredYesSql } from "./lib/meetupSql";
+import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { getDb, schema, type Db } from "./db";
 import { jobOffsets, meetupAnnounceCooldownMs } from "./lib/config";
 import { venueNames } from "./lib/language";
-import { sendPush } from "./lib/push";
+import { checkPushReceipts, sendPush } from "./lib/push";
 import { newId, randomToken } from "./lib/tokens";
 
 const SWEEP_BATCH = 200;
+// Each expired chat is cleared with a call to its room, so fewer expire in one sweep. The rest wait five minutes.
+const EXPIRE_BATCH = 100;
 
 /** Every time-based job lives here. Each step claims a row before notifying, so a retry cannot double-send. */
 export async function runSweep(env: Env, now = Date.now()): Promise<void> {
   const db = getDb(env);
-  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts };
+  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts, continueCohortMoves, checkPushReceipts: (env: Env, _db: Db, now: number) => checkPushReceipts(env, now) };
   for (const [name, job] of Object.entries(jobs)) {
     try {
       const handled = await job(env, db, now);
@@ -26,19 +32,25 @@ export async function runSweep(env: Env, now = Date.now()): Promise<void> {
   }
 }
 
-function silentActiveMatches(db: Db) {
+/**
+ * Silent active matches a job is due for, oldest first. The due conditions are in the query, so matches that aren't
+ * due yet can't fill the batch and hold back ones that are. The jobs still check isNudgeDue and isMatchExpired.
+ */
+function silentActiveMatches(db: Db, due: SQL, order: SQLiteColumn, limit = SWEEP_BATCH) {
   return db
     .select({ match: schema.matches, lastUserMessageAt: schema.conversations.lastUserMessageAt })
     .from(schema.matches)
     .innerJoin(schema.conversations, eq(schema.conversations.id, schema.matches.conversationId))
-    .where(and(eq(schema.matches.state, "active"), isNull(schema.conversations.lastUserMessageAt)))
-    .limit(SWEEP_BATCH);
+    .where(and(eq(schema.matches.state, "active"), isNull(schema.conversations.lastUserMessageAt), due))
+    .orderBy(order)
+    .limit(limit);
 }
 
 async function nudgeMatches(env: Env, db: Db, now: number): Promise<number> {
   const offsets = jobOffsets(env);
   let handled = 0;
-  for (const { match, lastUserMessageAt } of await silentActiveMatches(db)) {
+  const due = and(isNull(schema.matches.nudgedAt), lte(schema.matches.createdAt, now - offsets.nudgeAfterMs), gt(schema.matches.expiresAt, now))!;
+  for (const { match, lastUserMessageAt } of await silentActiveMatches(db, due, schema.matches.createdAt)) {
     if (!isNudgeDue({ ...match, lastUserMessageAt }, now, offsets)) continue;
     const claimed = await db
       .update(schema.matches)
@@ -61,17 +73,33 @@ async function nudgeMatches(env: Env, db: Db, now: number): Promise<number> {
   return handled;
 }
 
-async function expireMatches(_env: Env, db: Db, now: number): Promise<number> {
+async function expireMatches(env: Env, db: Db, now: number): Promise<number> {
   // Matches that expired on an earlier sweep stop keeping the pair apart in People.
   await releaseExpiredPairs(db);
-  const due = (await silentActiveMatches(db)).filter(({ match, lastUserMessageAt }) => isMatchExpired({ ...match, lastUserMessageAt }, now));
-  if (due.length === 0) return 0;
-  const expired = await db
-    .update(schema.matches)
-    .set({ state: "expired" })
-    .where(and(inArray(schema.matches.id, due.map(({ match }) => match.id)), eq(schema.matches.state, "active")))
-    .returning({ id: schema.matches.id });
+  const due = (await silentActiveMatches(db, lte(schema.matches.expiresAt, now), schema.matches.expiresAt, EXPIRE_BATCH)).filter(({ match, lastUserMessageAt }) => isMatchExpired({ ...match, lastUserMessageAt }, now));
+  // A first message sent since the read above keeps the match.
+  const stillSilent = sql`not exists (select 1 from conversations as said_c where said_c.id = ${schema.matches.conversationId} and said_c.last_user_message_at is not null)`;
+  const expired: string[] = [];
+  for (const ids of chunks(due.map(({ match }) => match.id), MAX_BOUND_IDS)) {
+    const rows = await db
+      .update(schema.matches)
+      .set({ state: "expired" })
+      .where(and(inArray(schema.matches.id, ids), eq(schema.matches.state, "active"), stillSilent))
+      .returning({ conversationId: schema.matches.conversationId });
+    expired.push(...rows.map((row) => row.conversationId));
+  }
+  // Nobody wrote in these chats, so they hold only the app's own messages. Matching again starts a fresh one.
+  await purgeChats(env, expired);
   return expired.length;
+}
+
+// D1 allows 100 bound parameters in one statement, so long ID lists go in parts.
+const MAX_BOUND_IDS = 90;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const parts: T[][] = [];
+  for (let i = 0; i < items.length; i += size) parts.push(items.slice(i, i + size));
+  return parts;
 }
 
 /** People still in the chat who gave one of these answers. Someone who left can't open the meetup anymore. */
@@ -96,13 +124,13 @@ const SETTLE_BATCH = 25;
 async function settleMeetups(env: Env, db: Db, now: number): Promise<number> {
   const yes = sql<number>`(select count(*) from meetup_responses as yes_r inner join conversation_members as yes_m on yes_m.user_id = yes_r.user_id and yes_m.conversation_id = "meetups"."conversation_id" where yes_r.meetup_id = "meetups"."id" and yes_r.response = 'yes')`;
   const members = sql<number>`(select count(*) from conversation_members as all_m where all_m.conversation_id = "meetups"."conversation_id")`;
-  // requiredYesCount in SQL: two in a direct chat, otherwise three or everyone left if fewer.
-  const required = sql<number>`(case when "conversations"."kind" = 'direct' then 2 else min(${GROUP_MEETUP_CONFIRM_YES}, max(${members}, 2)) end)`;
+  const kind = sql`"conversations"."kind"`;
+  const required = requiredYesSql(kind, members);
   // A one-on-one closed by a block or an ended match, or missing a member, has nobody left to tell.
   const open = sql`("conversations"."kind" = 'group' or (${members} >= 2 and not exists (select 1 from matches as closed_m where closed_m.conversation_id = "meetups"."conversation_id" and closed_m.state != 'active')))`;
-  // requiredYesToStayConfirmed in SQL: the same, counting only people who were there when the meetup was proposed.
+  // requiredYesToStayConfirmed: the same rule, counting only people who were there when the meetup was proposed.
   const membersAtProposal = sql<number>`(select count(*) from conversation_members as then_m where then_m.conversation_id = "meetups"."conversation_id" and then_m.joined_at <= "meetups"."created_at")`;
-  const toStay = sql<number>`(case when "conversations"."kind" = 'direct' then 2 else min(${GROUP_MEETUP_CONFIRM_YES}, max(${membersAtProposal}, 2)) end)`;
+  const toStay = requiredYesSql(kind, membersAtProposal);
   const wrongState = sql`((${schema.meetups.state} = 'confirmed' and ${yes} < ${toStay}) or (${schema.meetups.state} = 'proposed' and ${yes} >= ${required}))`;
   const unannounced = sql`(coalesce(${schema.meetups.announcedState}, 'proposed') != ${schema.meetups.state} and (${schema.meetups.announcedAt} is null or ${schema.meetups.announcedAt} <= ${now - meetupAnnounceCooldownMs(env)}))`;
   const candidates = await db
@@ -239,7 +267,6 @@ async function continueSeries(env: Env, db: Db, now: number): Promise<number> {
 
   let handled = 0;
   for (const meetup of ended) {
-    if (meetup.repeat === "none") continue;
     const stub = env.CHAT_ROOM.getByName(meetup.conversationId);
     const [previous] = await db.select({ state: schema.meetups.state }).from(schema.meetups).where(eq(schema.meetups.nextMeetupId, meetup.id));
     const members = await db.select({ id: schema.conversationMembers.userId }).from(schema.conversationMembers).where(eq(schema.conversationMembers.conversationId, meetup.conversationId));
@@ -253,7 +280,8 @@ async function continueSeries(env: Env, db: Db, now: number): Promise<number> {
       continue;
     }
 
-    const interval = MEETUP_REPEAT_MS[meetup.repeat];
+    // The query loads only weekly and biweekly meetups.
+    const interval = MEETUP_REPEAT_MS[meetup.repeat as keyof typeof MEETUP_REPEAT_MS];
     let startsAt = meetup.startsAt + interval;
     while (startsAt <= now) startsAt += interval;
     const nextId = newId();
@@ -320,32 +348,57 @@ const INACTIVITY_NOTICE_MS = 30 * DAY_MS;
 // Small batches keep a sweep short. Anything left waits for the next one, five minutes later.
 const INACTIVITY_BATCH = 25;
 
-const lastUsed = sql`coalesce(${schema.users.lastActiveAt}, ${schema.users.createdAt})`;
-
+/**
+ * Accounts get last_active_at when they are created, and accounts from before that were backfilled from created_at,
+ * so the column is compared directly and the activity index serves these queries.
+ * Each warning is claimed before it is sent, so a sweep that overlaps another or is retried can't send it twice.
+ * A warning that fails to send is released for the next sweep, so nobody is deleted without having been warned.
+ */
 async function warnInactiveAccounts(env: Env, db: Db, now: number): Promise<number> {
-  const due = await db
-    .select({ id: schema.users.id, email: schema.users.email, language: schema.users.language })
-    .from(schema.users)
-    .where(and(eq(schema.users.status, "active"), isNull(schema.users.inactivityWarnedAt), lt(lastUsed, now - INACTIVE_AFTER_MS + INACTIVITY_NOTICE_MS)))
+  const users = schema.users;
+  const due = db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.status, "active"), isNull(users.inactivityWarnedAt), lt(users.lastActiveAt, now - INACTIVE_AFTER_MS + INACTIVITY_NOTICE_MS)))
+    .orderBy(users.lastActiveAt)
     .limit(INACTIVITY_BATCH);
-  for (const user of due) {
+  const claimed = await db
+    .update(users)
+    .set({ inactivityWarnedAt: now })
+    .where(and(inArray(users.id, due), isNull(users.inactivityWarnedAt)))
+    .returning({ id: users.id, email: users.email, language: users.language });
+  let sent = 0;
+  for (const user of claimed) {
     const french = user.language === "fr";
     const text = french
       ? "Vous n'avez pas utilisé Babillard depuis presque deux ans. Nous supprimerons donc votre compte et vos renseignements dans 30 jours. Pour garder votre compte, ouvrez l'application et connectez-vous."
       : "You haven't used Babillard in almost two years, so we'll delete your account and your information in 30 days. To keep your account, open the app and sign in.";
     const subject = french ? "Votre compte Babillard sera supprimé dans 30 jours" : "Your Babillard account will be deleted in 30 days";
-    await sendEmail(env, { to: user.email, subject, text, html: `<p>${text}</p>` });
-    await db.update(schema.users).set({ inactivityWarnedAt: now }).where(eq(schema.users.id, user.id));
+    try {
+      await sendEmail(env, { to: user.email, subject, text, html: `<p>${text}</p>` });
+      sent += 1;
+    } catch (error) {
+      console.error(JSON.stringify({ event: "inactivity_warning_failed", error: String(error) }));
+      await db.update(users).set({ inactivityWarnedAt: null }).where(and(eq(users.id, user.id), eq(users.inactivityWarnedAt, now)));
+    }
   }
-  return due.length;
+  return sent;
 }
 
 async function deleteInactiveAccounts(env: Env, db: Db, now: number): Promise<number> {
   const due = await db
     .select({ id: schema.users.id })
     .from(schema.users)
-    .where(and(eq(schema.users.status, "active"), isNotNull(schema.users.inactivityWarnedAt), lt(schema.users.inactivityWarnedAt, now - INACTIVITY_NOTICE_MS), lt(lastUsed, now - INACTIVE_AFTER_MS)))
+    .where(and(eq(schema.users.status, "active"), lt(schema.users.lastActiveAt, now - INACTIVE_AFTER_MS), isNotNull(schema.users.inactivityWarnedAt), lt(schema.users.inactivityWarnedAt, now - INACTIVITY_NOTICE_MS)))
     .limit(INACTIVITY_BATCH);
-  for (const user of due) await deleteAccount(env, user.id);
-  return due.length;
+  let deleted = 0;
+  for (const user of due) {
+    try {
+      await deleteAccount(env, user.id);
+      deleted += 1;
+    } catch (error) {
+      console.error(JSON.stringify({ event: "inactive_delete_failed", error: String(error) }));
+    }
+  }
+  return deleted;
 }

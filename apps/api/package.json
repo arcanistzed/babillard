@@ -15,6 +15,7 @@
     "seed:sql": "node scripts/gen-seed-sql.ts",
     "seed:local": "node scripts/gen-seed-sql.ts && wrangler d1 execute babillard --local --file seed/seed.sql",
     "seed:dev": "node scripts/seed-dev.ts",
+    "test": "vitest run --config vitest.config.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
