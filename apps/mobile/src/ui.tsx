@@ -254,7 +254,8 @@ const styles = StyleSheet.create({
   rowLabel: { flex: 1 },
   actionBar: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 8, gap: 4, borderTopWidth: StyleSheet.hairlineWidth },
   chip: { minHeight: 36, paddingHorizontal: 13, alignSelf: "flex-start", justifyContent: "center", borderRadius: 18, borderWidth: 1.5 },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 4, marginVertical: -4 },
+  // Room for the chips' 6dp hitSlop: Android drops touches outside the parent, and the negative margin keeps the layout unchanged.
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 6, marginVertical: -6 },
   field: { gap: 6 },
   inputWithTrailing: { paddingRight: 52 },
   trailing: { position: "absolute", top: 0, bottom: 0, right: 4, width: 44, alignItems: "center", justifyContent: "center" },
