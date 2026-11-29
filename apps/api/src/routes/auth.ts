@@ -9,6 +9,7 @@ import { inheritBlocks } from "../lib/blocks";
 import { isDevMode } from "../lib/config";
 import { page } from "../lib/page";
 import { sendLoginEmail } from "../lib/email";
+import { activityStatement, clientInfo, dayOf } from "../lib/metrics";
 import { fail, parseJson } from "../lib/http";
 import { hmacHex, newId, randomCode, randomToken, safeEqual, sha256Hex } from "../lib/tokens";
 import { closeSessionSockets } from "../lib/sockets";
@@ -188,7 +189,11 @@ auth.post("/verify", limitByIp("SIGN_IN_VERIFY_LIMIT"), async (c) => {
   await inheritBlocks(db, c.env.AUTH_SECRET, email, user.id);
 
   const token = randomToken();
-  await db.insert(schema.sessions).values({ id: await sha256Hex(token), userId: user.id, expiresAt: now + SESSION_TTL_MS });
+  // Signing in counts as being active today. Sign-up sets lastActiveAt, so the auth middleware wouldn't count a new account's first day.
+  await db.batch([
+    db.insert(schema.sessions).values({ id: await sha256Hex(token), userId: user.id, expiresAt: now + SESSION_TTL_MS }),
+    activityStatement(db, user.id, dayOf(now), clientInfo(c)),
+  ]);
   return c.json({ token, me: await loadMe(c.env, user) });
 });
 
