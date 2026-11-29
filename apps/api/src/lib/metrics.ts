@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { sql } from "drizzle-orm";
 import { schema, type Db } from "../db";
+import { URGENT_REASONS } from "./moderation";
 import { newId, sha256Hex } from "./tokens";
 
 /**
@@ -275,10 +276,15 @@ export interface Overview {
     wau: number;
     mau: number;
     signups: { today: number; last7: number; last30: number };
+    /** The same counts for the period just before, to compare with: days 8–14 and 31–60 back. */
+    previous: { wau: number; mau: number; signups7: number; signups30: number };
     pushTokens: number;
     openReports: number;
   };
-  cities: { name: string; people: number }[];
+  /** Things a moderator should look at, all zero on a quiet day. */
+  attention: { urgentReports: number; openReports: number; pendingTopics: number; newCrashes: number; serverErrors24h: number };
+  /** Cities by people set up there, with how many of them used the app in the last 7 days. */
+  cities: { name: string; people: number; active7: number }[];
   versions: { appVersion: string; people: number }[];
   platforms: { platform: string; people: number }[];
   daily: ({ day: string } & DayTotals)[];
@@ -296,6 +302,7 @@ export interface ErrorGroup {
   message: string;
   count: number;
   lastSeen: number;
+  firstSeen: number;
   versions: string;
   fatal?: boolean;
   route?: string;
@@ -327,17 +334,28 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
   const statements = [
     d1.prepare("SELECT count(*) AS active, sum(onboarded_at IS NOT NULL) AS onboarded FROM users WHERE status = 'active'"),
     d1.prepare(
-      "SELECT sum(day = ?1) AS dau, count(DISTINCT CASE WHEN day >= ?2 THEN user_id END) AS wau, count(DISTINCT user_id) AS mau FROM daily_activity WHERE day >= ?3",
-    ).bind(today, addDays(today, -6), addDays(today, -29)),
-    d1.prepare("SELECT sum(created_at >= ?1) AS today, sum(created_at >= ?2) AS last7, count(*) AS last30 FROM users WHERE created_at >= ?3").bind(
-      startOfToday,
-      startOfToday - 6 * DAY_MS,
-      startOfToday - 29 * DAY_MS,
-    ),
-    d1.prepare("SELECT (SELECT count(*) FROM push_tokens) AS pushTokens, (SELECT count(*) FROM reports WHERE resolved_at IS NULL) AS openReports"),
+      `SELECT sum(day = ?1) AS dau, count(DISTINCT CASE WHEN day >= ?2 THEN user_id END) AS wau, count(DISTINCT CASE WHEN day >= ?3 THEN user_id END) AS mau,
+         count(DISTINCT CASE WHEN day >= ?4 AND day < ?2 THEN user_id END) AS wauPrev, count(DISTINCT CASE WHEN day < ?3 THEN user_id END) AS mauPrev
+       FROM daily_activity WHERE day >= ?5`,
+    ).bind(today, addDays(today, -6), addDays(today, -29), addDays(today, -13), addDays(today, -59)),
     d1.prepare(
-      "SELECT coalesce(l.name, 'Unknown') AS name, count(*) AS people FROM users u LEFT JOIN localities l ON l.id = u.city_id WHERE u.status = 'active' AND u.onboarded_at IS NOT NULL GROUP BY u.city_id ORDER BY people DESC LIMIT 10",
-    ),
+      `SELECT sum(created_at >= ?1) AS today, sum(created_at >= ?2) AS last7, sum(created_at >= ?3) AS last30,
+         sum(created_at >= ?4 AND created_at < ?2) AS prev7, sum(created_at < ?3) AS prev30
+       FROM users WHERE created_at >= ?5`,
+    ).bind(startOfToday, startOfToday - 6 * DAY_MS, startOfToday - 29 * DAY_MS, startOfToday - 13 * DAY_MS, startOfToday - 59 * DAY_MS),
+    d1.prepare(
+      `SELECT (SELECT count(*) FROM push_tokens) AS pushTokens,
+         (SELECT count(*) FROM reports WHERE resolved_at IS NULL) AS openReports,
+         (SELECT count(*) FROM reports WHERE resolved_at IS NULL AND reason IN (${URGENT_REASONS.map((reason) => `'${reason}'`).join(", ")})) AS urgentReports,
+         (SELECT count(*) FROM topics WHERE status = 'pending') AS pendingTopics,
+         (SELECT count(*) FROM server_errors WHERE created_at >= ?1) AS serverErrors24h,
+         (SELECT count(*) FROM (SELECT 1 FROM client_errors WHERE created_at >= ?2 GROUP BY fingerprint HAVING min(created_at) >= ?1)) AS newCrashes`,
+    ).bind(now - DAY_MS, errorsSince),
+    d1.prepare(
+      `SELECT coalesce(l.name, 'Unknown') AS name, count(*) AS people,
+         sum(EXISTS (SELECT 1 FROM daily_activity a WHERE a.user_id = u.id AND a.day >= ?1)) AS active7
+       FROM users u LEFT JOIN localities l ON l.id = u.city_id WHERE u.status = 'active' AND u.onboarded_at IS NOT NULL GROUP BY u.city_id ORDER BY people DESC LIMIT 10`,
+    ).bind(addDays(today, -6)),
     d1.prepare("SELECT app_version AS appVersion, count(DISTINCT user_id) AS people FROM daily_activity WHERE day >= ?1 GROUP BY app_version ORDER BY people DESC LIMIT 12").bind(
       addDays(today, -6),
     ),
@@ -362,12 +380,12 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
       "SELECT s.topic_id AS id, t.title AS title, count(*) AS joins FROM topic_swipes s JOIN topics t ON t.id = s.topic_id WHERE s.created_at >= ?1 AND s.direction = 'right' GROUP BY s.topic_id ORDER BY joins DESC LIMIT 10",
     ).bind(dayStart(from)),
     d1.prepare(
-      `SELECT CASE WHEN fingerprint = '' THEN '${LEGACY_FINGERPRINT}' ELSE fingerprint END AS fingerprint, max(message) AS message, count(*) AS count, max(created_at) AS lastSeen,
+      `SELECT CASE WHEN fingerprint = '' THEN '${LEGACY_FINGERPRINT}' ELSE fingerprint END AS fingerprint, max(message) AS message, count(*) AS count, max(created_at) AS lastSeen, min(created_at) AS firstSeen,
          group_concat(DISTINCT nullif(app_version, '')) AS versions, max(fatal) AS fatal
        FROM client_errors WHERE created_at >= ?1 GROUP BY 1 ORDER BY count DESC, lastSeen DESC LIMIT 10`,
     ).bind(errorsSince),
     d1.prepare(
-      `SELECT fingerprint, max(message) AS message, count(*) AS count, max(created_at) AS lastSeen, group_concat(DISTINCT route) AS route, '' AS versions
+      `SELECT fingerprint, max(message) AS message, count(*) AS count, max(created_at) AS lastSeen, min(created_at) AS firstSeen, group_concat(DISTINCT route) AS route, '' AS versions
        FROM server_errors WHERE created_at >= ?1 GROUP BY fingerprint ORDER BY count DESC, lastSeen DESC LIMIT 10`,
     ).bind(errorsSince),
   ];
@@ -401,6 +419,7 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
     message: String(row.message ?? ""),
     count: num(row.count),
     lastSeen: num(row.lastSeen),
+    firstSeen: num(row.firstSeen),
     versions: String(row.versions ?? ""),
     ...(row.fatal !== undefined ? { fatal: num(row.fatal) === 1 } : {}),
     ...(row.route !== undefined ? { route: String(row.route ?? "") } : {}),
@@ -416,10 +435,18 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
       wau: num(activityRow?.wau),
       mau: num(activityRow?.mau),
       signups: { today: num(signupRow?.today), last7: num(signupRow?.last7), last30: num(signupRow?.last30) },
+      previous: { wau: num(activityRow?.wauPrev), mau: num(activityRow?.mauPrev), signups7: num(signupRow?.prev7), signups30: num(signupRow?.prev30) },
       pushTokens: num(healthRow?.pushTokens),
       openReports: num(healthRow?.openReports),
     },
-    cities: rows[4]!.map((row) => ({ name: String(row.name), people: num(row.people) })),
+    attention: {
+      urgentReports: num(healthRow?.urgentReports),
+      openReports: num(healthRow?.openReports),
+      pendingTopics: num(healthRow?.pendingTopics),
+      newCrashes: num(healthRow?.newCrashes),
+      serverErrors24h: num(healthRow?.serverErrors24h),
+    },
+    cities: rows[4]!.map((row) => ({ name: String(row.name), people: num(row.people), active7: num(row.active7) })),
     versions: rows[5]!.map((row) => ({ appVersion: String(row.appVersion ?? ""), people: num(row.people) })),
     platforms: rows[6]!.map((row) => ({ platform: String(row.platform ?? ""), people: num(row.people) })),
     daily,

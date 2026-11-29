@@ -13,10 +13,11 @@ export const REASON_LABELS: Record<string, string> = {
   other: "Something else",
 };
 
-const URGENT_REASONS = new Set(["underage", "intimate_images", "safety"]);
+export const URGENT_REASONS = ["underage", "intimate_images", "safety"] as const;
+const urgent = new Set<string>(URGENT_REASONS);
 
 export function isUrgentReason(reason: string): boolean {
-  return URGENT_REASONS.has(reason);
+  return urgent.has(reason);
 }
 
 /**

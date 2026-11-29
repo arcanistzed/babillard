@@ -15,7 +15,7 @@ import { banUser, isUrgentReason, logModeration, REASON_LABELS, sendConductWarni
 import { sendPush } from "../lib/push";
 import { CHART_STYLE } from "../lib/charts";
 import { renderOverview } from "../lib/dashboard";
-import { LEGACY_FINGERPRINT, loadOverview, parseRange } from "../lib/metrics";
+import { DAILY_METRICS, LEGACY_FINGERPRINT, loadOverview, parseRange } from "../lib/metrics";
 import type { AppEnv } from "../types";
 import { joinCohort } from "./deck";
 
@@ -53,11 +53,11 @@ function page(title: string, body: unknown) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${title} · Babillard admin</title>
         <style>
-          :root { color-scheme: light dark; --ink: #1f2430; --muted: #5f6675; --line: #d9dce3; --bg: #ffffff; --panel: #f4f5f8; --accent: #3b5bdb; --urgent: #b3261e; --notice-bg: #fdecea; --notice-ink: #8c1d18; }
+          :root { color-scheme: light dark; --ink: #1f2430; --muted: #5f6675; --line: #d9dce3; --bg: #ffffff; --panel: #f4f5f8; --accent: #3b5bdb; --urgent: #b3261e; --notice-bg: #fdecea; --notice-ink: #8c1d18; --up: #1e7b34; --down: #b3261e; }
           @media (prefers-color-scheme: dark) {
-            :root { --ink: #e4e6ee; --muted: #a2a8b8; --line: #3a3f4e; --bg: #15171c; --panel: #20232b; --accent: #8fa6ff; --urgent: #ff8a80; --notice-bg: #3d1f1d; --notice-ink: #ffb4ab; }
+            :root { --ink: #e4e6ee; --muted: #a2a8b8; --line: #3a3f4e; --bg: #15171c; --panel: #20232b; --accent: #8fa6ff; --urgent: #ff8a80; --notice-bg: #3d1f1d; --notice-ink: #ffb4ab; --up: #7dd99a; --down: #ff8a80; }
           }
-          body { font: 15px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: var(--ink); background: var(--bg); }
+          body { font: 15px/1.5 system-ui, sans-serif; max-width: 66rem; margin: 2rem auto; padding: 0 1rem; color: var(--ink); background: var(--bg); }
           a { color: var(--accent); }
           nav a { margin-right: 1rem; display: inline-block; }
           article { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem 1rem; margin: 0.75rem 0; }
@@ -72,11 +72,23 @@ function page(title: string, body: unknown) {
           .chat .reported { font-weight: 700; color: var(--notice-ink); }
           .muted { color: var(--muted); }
           .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-          .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.75rem; margin: 1rem 0; padding: 0; list-style: none; }
-          .tiles li { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.6rem 0.8rem; }
-          .tiles strong { display: block; font-size: 1.6rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+          .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; margin: 1rem 0; padding: 0; list-style: none; }
+          @media (max-width: 48rem) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+          .tiles li { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.6rem 0.8rem; background: var(--panel); }
+          .tiles strong { display: block; font-size: 1.75rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+          .delta { font-size: 0.8rem; color: var(--muted); }
+          .delta.up { color: var(--up); }
+          .delta.down { color: var(--down); }
           .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0 1.5rem; }
-          .range a[aria-current="page"] { font-weight: 700; color: var(--ink); text-decoration: none; }
+          .range { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 1rem 0; }
+          .range a { padding: 0.2rem 0.7rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; }
+          .range a.plain { border: 0; padding: 0.2rem 0.2rem; text-decoration: underline; }
+          .range a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+          .attention { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 0.5rem; padding: 0.5rem 1rem; }
+          .attention h2 { margin: 0.25rem 0; border: 0; padding: 0; font-size: 1.1rem; }
+          .attention ul { margin: 0.25rem 0; padding-left: 1.25rem; }
+          .attention p { margin: 0.25rem 0; }
+          .badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0 0.4rem; border-radius: 999px; background: var(--notice-bg); color: var(--notice-ink); }
           h2 { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
           table { border-collapse: collapse; width: 100%; }
           caption { text-align: left; padding: 0.25rem 0; }
@@ -134,6 +146,16 @@ admin.get("/", async (c) => {
 admin.get("/metrics.json", async (c) => {
   c.header("cache-control", "no-store");
   return c.json(await loadOverview(c.env, parseRange(c.req.query("days"))));
+});
+
+/** Every daily total as one row per day, for a spreadsheet. The last row is today, which isn't over. */
+admin.get("/metrics.csv", async (c) => {
+  const days = parseRange(c.req.query("days"));
+  const { daily } = await loadOverview(c.env, days);
+  const lines = [["day", ...DAILY_METRICS].join(","), ...daily.map((day) => [day.day, ...DAILY_METRICS.map((metric) => day[metric])].join(","))];
+  c.header("cache-control", "no-store");
+  c.header("content-disposition", `attachment; filename="babillard-daily-${days}d.csv"`);
+  return c.body(`${lines.join("\n")}\n`, 200, { "content-type": "text/csv; charset=utf-8" });
 });
 
 const ERRORS: Record<string, string> = {

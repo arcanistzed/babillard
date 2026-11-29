@@ -3163,6 +3163,9 @@ describe("usage dashboard", () => {
     expect(data.versions).toContainEqual({ appVersion: "ghost", people: 3 });
     expect(data.platforms.find((row: { platform: string }) => row.platform === "android").people).toBeGreaterThanOrEqual(3);
     expect(data.cities[0].people).toBeGreaterThanOrEqual(1);
+    expect(data.cities[0].active7).toBeLessThanOrEqual(data.cities[0].people);
+    expect(users.previous).toEqual({ wau: expect.any(Number), mau: expect.any(Number), signups7: expect.any(Number), signups30: expect.any(Number) });
+    expect(data.attention.openReports).toBeGreaterThanOrEqual(data.attention.urgentReports);
 
     const [signedUp, onboarded, joined, ...rest] = data.funnel.map((step: { people: number }) => step.people);
     expect(signedUp).toBeGreaterThanOrEqual(onboarded);
@@ -3259,11 +3262,23 @@ describe("usage dashboard", () => {
     for (const text of ["People active each day", "Signups each day", "Retention", "Funnel", "Top cities", "App versions", "Health", "Waiting for an iPhone version", 'href="/admin/server-errors"', "Android vitals"]) {
       expect(overview).toContain(text);
     }
-    expect(overview).toMatch(/<svg viewBox="0 0 720 180" role="img" aria-labelledby="dau-title dau-desc">/);
+    expect(overview).toMatch(/<svg viewBox="0 0 720 180" role="img" aria-labelledby="dau-title dau-desc" class="wide">/);
     expect(overview).toContain('<a href="/admin?days=30" aria-current="page">');
     expect(overview).not.toContain("<script");
     expect(overview).not.toMatch(/ style="/);
     expect(await adminPage("/admin?days=365")).toContain('<a href="/admin?days=365" aria-current="page">');
+    expect(overview).toContain("Needs attention");
+    // Today isn't over, so its point is drawn apart from the settled days.
+    expect(overview).toContain('class="line partial"');
+    expect(overview).toContain("so far");
+
+    const csv = await fetch(`${BASE}/admin/metrics.csv?days=30`);
+    expect(csv.headers.get("content-type")).toContain("text/csv");
+    const rows = (await csv.text()).trim().split("\n");
+    expect(rows[0]).toMatch(/^day,signups,onboarded,active,/);
+    expect(rows).toHaveLength(31);
+    expect(rows.at(-1)).toMatch(new RegExp(`^${utcDay(Date.now())},`));
+    expect((await fetch(`${PROD}/admin/metrics.csv`)).status).toBe(403);
 
     expect((await fetch(`${PROD}/admin/metrics.json`)).status).toBe(403);
     expect((await fetch(`${PROD}/admin/server-errors`)).status).toBe(403);
