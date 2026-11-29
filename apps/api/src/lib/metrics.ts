@@ -195,8 +195,12 @@ export async function rollUpDailyMetrics(env: Env, db: Db, now: number): Promise
     const lastWeek = addDays(today, -7);
     from = nextDay < lastWeek ? nextDay : lastWeek;
   } else {
-    const [first] = await db.select({ at: sql<number | null>`min(${schema.users.createdAt})` }).from(schema.users);
-    const earliest = dayOf(first?.at ?? now);
+    const [[firstSignup], [firstActive]] = await Promise.all([
+      db.select({ at: sql<number | null>`min(${schema.users.createdAt})` }).from(schema.users),
+      db.select({ day: sql<string | null>`min(${schema.dailyActivity.day})` }).from(schema.dailyActivity),
+    ]);
+    const signupDay = dayOf(firstSignup?.at ?? now);
+    const earliest = firstActive?.day && firstActive.day < signupDay ? firstActive.day : signupDay;
     const limit = addDays(today, -ACTIVITY_RETENTION_DAYS);
     from = earliest > limit ? earliest : limit;
   }
@@ -338,9 +342,9 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
       addDays(today, -6),
     ),
     d1.prepare("SELECT platform, count(DISTINCT user_id) AS people FROM daily_activity WHERE day >= ?1 GROUP BY platform ORDER BY people DESC").bind(addDays(today, -6)),
-    d1.prepare("SELECT (created_at - ?1) / ?2 AS cohort, count(*) AS size FROM users WHERE created_at >= ?1 AND status != 'deleted' GROUP BY cohort").bind(cohortStart, WEEK_MS),
+    d1.prepare("SELECT CAST((created_at - ?1) / ?2 AS INTEGER) AS cohort, count(*) AS size FROM users WHERE created_at >= ?1 AND status != 'deleted' GROUP BY cohort").bind(cohortStart, WEEK_MS),
     d1.prepare(
-      `SELECT (u.created_at - ?1) / ?2 AS cohort, CAST(julianday(a.day) - julianday(?3) AS INTEGER) / 7 AS week, count(DISTINCT a.user_id) AS active
+      `SELECT CAST((u.created_at - ?1) / ?2 AS INTEGER) AS cohort, CAST(julianday(a.day) - julianday(?3) AS INTEGER) / 7 AS week, count(DISTINCT a.user_id) AS active
        FROM users u JOIN daily_activity a ON a.user_id = u.id AND a.day >= ?3
        WHERE u.created_at >= ?1 AND u.status != 'deleted' GROUP BY cohort, week`,
     ).bind(cohortStart, WEEK_MS, cohortStartDay),
