@@ -1311,9 +1311,14 @@ describe("meetups", () => {
     expect(messages[messages.length - 1].meetupId).toBe(meetup.id);
     expect(messages[messages.length - 1].body).toBe(`Person ${counter - 1} proposed a meetup at Blue Door, Main St.`);
 
+    const beforeYes = Date.now();
     expect((await b.post(`/meetups/${meetup.id}/respond`, { response: "yes" })).state).toBe("confirmed");
     const item = (await a.get("/conversations")).find((c: any) => c.id === conversationId);
     expect(item.nextMeetupAt).toBe(meetup.startsAt);
+    // The dashboard counts it on the day it was agreed, not the day it happens.
+    const confirmed_at = d1Rows<{ confirmed_at: number }>(`SELECT confirmed_at FROM meetups WHERE id = '${meetup.id}'`)[0]!.confirmed_at;
+    expect(confirmed_at).toBeGreaterThanOrEqual(beforeYes - 1000);
+    expect(confirmed_at).toBeLessThanOrEqual(Date.now());
   });
 
   it("needs three yeses in a group", async () => {
@@ -3256,6 +3261,44 @@ describe("usage dashboard", () => {
     const detail = await adminPage(`/admin/crashes/${fingerprint}`);
     for (const text of ["8.1.0", "8.2.0", "topic/[id]", "Pixel 10", "0b9f0e2c", "abc123"]) expect(detail).toContain(text);
     expect(list).toMatch(/versions [^<]*8\.1\.0/);
+  });
+
+  it("emails the admin once about a new kind of crash and about an hour full of them, without the error text", async () => {
+    const before = sesRequests("admin@example.test").length;
+    const message = `RangeError: alert test ${crypto.randomUUID()} private words`;
+    expect(await status(new Client(BASE).post("/client-errors", { message, stack: `${message}\n    at Alerted (index.android.bundle:1:1)`, fatal: true, platform: "android", appVersion: "9.9.9" }))).toBe(200);
+    const [row] = await waitFor(
+      async () => d1Rows<{ fingerprint: string }>(`SELECT fingerprint FROM client_errors WHERE message = '${message}'`),
+      (rows) => rows.length === 1,
+      "crash row",
+    );
+    const fingerprint = row!.fingerprint;
+    await sweep();
+    const emails = await waitFor(async () => sesRequests("admin@example.test").slice(before), (rows) => rows.some((row) => row.body.Content.Simple.Body.Text.Data.includes(fingerprint)), "crash alert");
+    const alert = emails.find((row) => row.body.Content.Simple.Body.Text.Data.includes(fingerprint))!;
+    expect(alert.body.Content.Simple.Body.Text.Data).toContain(`/admin/crashes/${fingerprint}`);
+    expect(alert.body.Content.Simple.Body.Text.Data).toContain("New fatal crash: 1 report, version 9.9.9");
+    expect(JSON.stringify(alert.body.Content)).not.toContain("private words");
+
+    // The next sweep doesn't send it again.
+    const afterFirst = sesRequests("admin@example.test").length;
+    await sweep();
+    expect(sesRequests("admin@example.test").slice(afterFirst).some((row) => row.body.Content.Simple.Body.Text.Data.includes(fingerprint))).toBe(false);
+
+    // Twenty reports in an hour are a spike, emailed once for the window.
+    const now = Date.now();
+    d1(`INSERT INTO client_errors (id, message, stack, fatal, platform, app_version, fingerprint, created_at) SELECT 'spike-' || value, 'spike', '', 0, 'android', '9.9.9', 'spikeprint', ${now} - value FROM json_each('[${Array.from({ length: 20 }, (_, i) => i).join(",")}]')`);
+    try {
+      const beforeSpike = sesRequests("admin@example.test").length;
+      await sweep();
+      const spike = await waitFor(async () => sesRequests("admin@example.test").slice(beforeSpike), (rows) => rows.some((row) => /\d+ app crash reports in the last hour/.test(row.body.Content.Simple.Body.Text.Data)), "spike alert");
+      expect(spike.some((row) => row.body.Content.Simple.Body.Text.Data.includes("/admin/crashes\n"))).toBe(true);
+      const afterSpike = sesRequests("admin@example.test").length;
+      await sweep();
+      expect(sesRequests("admin@example.test").slice(afterSpike).some((row) => row.body.Content.Simple.Body.Text.Data.includes("app crash reports in the last hour"))).toBe(false);
+    } finally {
+      d1("DELETE FROM client_errors WHERE fingerprint = 'spikeprint'");
+    }
   });
 
   it("renders the overview with charts, a range picker, and the moderation counts", async () => {

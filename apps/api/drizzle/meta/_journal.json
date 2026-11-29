@@ -106,6 +106,13 @@
       "when": 1795913700118,
       "tag": "0014_violet_night_thrasher",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1795947304687,
+      "tag": "0015_soft_dark_phoenix",
+      "breakpoints": true
     }
   ]
 }

@@ -99,7 +99,7 @@ export async function settleMeetup(
   const yes = memberYesCount(meetup.id, meetup.conversationId);
   await db
     .update(schema.meetups)
-    .set({ state: "confirmed" })
+    .set({ state: "confirmed", confirmedAt: now })
     .where(and(eq(schema.meetups.id, meetup.id), eq(schema.meetups.state, "proposed"), sql`${yes} >= ${required}`));
   const unconfirmed = await db
     .update(schema.meetups)

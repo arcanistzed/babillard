@@ -123,6 +123,7 @@ meetups.post("/", async (c) => {
     nextMeetupId: null,
     announcedState: null,
     announcedAt: null,
+    confirmedAt: null,
     createdAt: now,
   };
   await db.batch([

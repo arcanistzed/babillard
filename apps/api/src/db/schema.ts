@@ -182,10 +182,13 @@ export const meetups = sqliteTable(
     /** The state the chat was last told about, and when. Null until the meetup is first confirmed. Limits how often answers can set off announcements. */
     announcedState: text("announced_state", { enum: ["proposed", "confirmed"] }),
     announcedAt: integer("announced_at"),
+    /** When enough people last said yes. Kept if it later un-confirms, so count it only while the state is confirmed or done. */
+    confirmedAt: integer("confirmed_at"),
     createdAt: integer("created_at").notNull(),
   },
   (t) => [
     index("meetups_conversation_idx").on(t.conversationId),
+    index("meetups_confirmed_idx").on(t.confirmedAt),
     index("meetups_sweep_idx").on(t.state, t.startsAt),
     index("meetups_series_idx").on(t.repeat, t.endsAt),
     index("meetups_next_idx").on(t.nextMeetupId),
@@ -415,6 +418,12 @@ export const dailyMetrics = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.day, t.metric] })],
 );
+
+/** Alerts already emailed to the admin, such as `crash:<fingerprint>`, so each goes out once. The sweep forgets them after 31 days. */
+export const adminAlerts = sqliteTable("admin_alerts", {
+  key: text("key").primaryKey(),
+  sentAt: integer("sent_at").notNull(),
+});
 
 /**
  * A city change whose waiting lists are still being moved. Each topic takes a few Durable Object calls, so the request

@@ -143,7 +143,7 @@ const byDay = (column: string) => `strftime('%Y-%m-%d', ${column} / 1000, 'unixe
 
 /**
  * One grouped query per table, each bounded by an indexed timestamp range, all in a single round trip.
- * Meetups count on the day they start, since confirmation and attendance aren't timestamped.
+ * Confirmed meetups count on the day they were confirmed. Attended ones count on the day they started, since attendance isn't timestamped.
  */
 const DERIVED_QUERIES: string[] = [
   `SELECT ${byDay("created_at")} AS day, count(*) AS signups FROM users WHERE created_at >= ?1 AND created_at < ?2 GROUP BY day`,
@@ -154,7 +154,7 @@ const DERIVED_QUERIES: string[] = [
   `SELECT ${byDay("created_at")} AS day, count(*) AS matches FROM matches WHERE created_at >= ?1 AND created_at < ?2 GROUP BY day`,
   `SELECT ${byDay("created_at")} AS day, count(*) AS groups FROM conversations WHERE kind = 'group' AND created_at >= ?1 AND created_at < ?2 GROUP BY day`,
   `SELECT ${byDay("created_at")} AS day, count(*) AS meetups_proposed FROM meetups WHERE created_at >= ?1 AND created_at < ?2 GROUP BY day`,
-  `SELECT ${byDay("starts_at")} AS day, count(*) AS meetups_confirmed FROM meetups WHERE starts_at >= ?1 AND starts_at < ?2 AND state IN ('confirmed', 'done') GROUP BY day`,
+  `SELECT ${byDay("confirmed_at")} AS day, count(*) AS meetups_confirmed FROM meetups WHERE confirmed_at >= ?1 AND confirmed_at < ?2 AND state IN ('confirmed', 'done') GROUP BY day`,
   `SELECT ${byDay("m.starts_at")} AS day, count(DISTINCT m.id) AS meetups_attended FROM meetups m JOIN meetup_responses r ON r.meetup_id = m.id AND r.did_meet = 1 WHERE m.starts_at >= ?1 AND m.starts_at < ?2 GROUP BY day`,
   `SELECT ${byDay("created_at")} AS day, count(*) AS reports FROM reports WHERE created_at >= ?1 AND created_at < ?2 GROUP BY day`,
   `SELECT ${byDay("created_at")} AS day, count(*) AS blocks FROM blocks WHERE created_at >= ?1 AND created_at < ?2 GROUP BY day`,

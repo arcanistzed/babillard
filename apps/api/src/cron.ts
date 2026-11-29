@@ -1,5 +1,6 @@
 import { MEETUP_REPEAT_MS, isCheckinDue, isMatchExpired, isNudgeDue, isProposalStale, isReminderDue, pickBilingualOpener } from "@babillard/shared";
 import { deleteAccount } from "./lib/accounts";
+import { ALERT_MEMORY_MS, alertAdminOfErrors } from "./lib/alerts";
 import { continueCohortMoves } from "./lib/cohortMoves";
 import { sendEmail } from "./lib/email";
 import { releaseExpiredPairs } from "./lib/matches";
@@ -22,7 +23,7 @@ const EXPIRE_BATCH = 100;
 /** Every time-based job lives here. Each step claims a row before notifying, so a retry cannot double-send. */
 export async function runSweep(env: Env, now = Date.now()): Promise<void> {
   const db = getDb(env);
-  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts, continueCohortMoves, checkPushReceipts: (env: Env, _db: Db, now: number) => checkPushReceipts(env, now), rollUpDailyMetrics };
+  const jobs = { nudgeMatches, expireMatches, settleMeetups, remindMeetups, checkInMeetups, cancelStaleProposals, continueSeries, removeOldRecords, warnInactiveAccounts, deleteInactiveAccounts, continueCohortMoves, checkPushReceipts: (env: Env, _db: Db, now: number) => checkPushReceipts(env, now), rollUpDailyMetrics, alertAdminOfErrors };
   for (const [name, job] of Object.entries(jobs)) {
     try {
       const handled = await job(env, db, now);
@@ -336,6 +337,7 @@ async function removeOldRecords(_env: Env, db: Db, now: number): Promise<number>
     db.delete(schema.sessions).where(lt(schema.sessions.expiresAt, now)).returning({ id: schema.sessions.id }),
     db.delete(schema.clientErrors).where(lt(schema.clientErrors.createdAt, now - 30 * DAY_MS)).returning({ id: schema.clientErrors.id }),
     db.delete(schema.serverErrors).where(lt(schema.serverErrors.createdAt, now - 30 * DAY_MS)).returning({ id: schema.serverErrors.id }),
+    db.delete(schema.adminAlerts).where(lt(schema.adminAlerts.sentAt, now - ALERT_MEMORY_MS)).returning({ key: schema.adminAlerts.key }),
     // Only the daily totals in daily_metrics outlive this.
     db
       .delete(schema.dailyActivity)

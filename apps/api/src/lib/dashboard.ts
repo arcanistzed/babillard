@@ -29,6 +29,7 @@ const ENGAGEMENT = [
   ["groups", "Groups formed", "groups"],
   ["messages", "Messages sent", "messages"],
   ["meetups_proposed", "Meetups proposed", "meetups"],
+  ["meetups_confirmed", "Meetups confirmed", "meetups"],
   ["meetups_attended", "Meetups people said happened, by meetup day", "meetups"],
 ] as const;
 
