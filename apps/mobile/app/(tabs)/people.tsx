@@ -9,6 +9,7 @@ import { useAuth } from "@/auth";
 import { Celebration } from "@/components/Celebration";
 import { DeckControls } from "@/components/DeckControls";
 import { SwipeDeck, type SwipeDeckHandle, type SwipeDirection } from "@/components/SwipeDeck";
+import { UndoBar, useSwipeUndo } from "@/components/UndoBar";
 import { inviteToApp } from "@/invite";
 import { fonts, useTheme } from "@/theme";
 import { Avatar, Button, Chip, ChipRow, ErrorText, T } from "@/ui";
@@ -119,27 +120,43 @@ export default function People() {
     });
   }, [people.data]);
 
+  const restorePerson = useCallback(
+    (person: PersonCard) => {
+      swiped.current.delete(person.id);
+      setCards((current) => [person, ...current.filter((card) => card.id !== person.id)]);
+      void queryClient.invalidateQueries({ queryKey: ["people"] });
+    },
+    [queryClient],
+  );
+  const undoPath = useCallback((person: PersonCard) => `/people/${person.id}/undo`, []);
+  const swipeUndo = useSwipeUndo({ undoPath, restore: restorePerson });
+  const { offer: offerUndo, withdraw: withdrawUndo } = swipeUndo;
+
   const onSwipe = useCallback(
     (person: PersonCard, direction: SwipeDirection) => {
       swiped.current.add(person.id);
       setSwipeFailed(false);
       setCards((current) => current.filter((card) => card.id !== person.id));
-      void api
-        .post<PeopleSwipeResult>(`/people/${person.id}/swipe`, { direction })
+      const saved = api.post<PeopleSwipeResult>(`/people/${person.id}/swipe`, { direction });
+      const undoKey = offerUndo(person, direction, saved);
+      void saved
         .then((result) => {
           if (result.matched && result.conversationId) {
+            // A swipe that made a match stays.
+            withdrawUndo(undoKey);
             void queryClient.invalidateQueries({ queryKey: ["inbox"] });
             setMatch({ conversationId: result.conversationId, name: person.displayName });
           }
         })
         .catch(() => {
           // They go back in the deck, right behind the card now on top.
+          withdrawUndo(undoKey);
           swiped.current.delete(person.id);
           setCards((current) => (current.some((card) => card.id === person.id) ? current : [...current.slice(0, 1), person, ...current.slice(1)]));
           setSwipeFailed(true);
         });
     },
-    [queryClient],
+    [queryClient, offerUndo, withdrawUndo],
   );
 
   const empty = cards.length === 0;
@@ -147,7 +164,24 @@ export default function People() {
   return (
     <SafeAreaView edges={["top"]} style={styles.screen}>
       <View style={styles.header}>
-        {swipeFailed ? <ErrorText>{t("That didn't save. Check your connection.", "Ce choix n'a pas été enregistré. Vérifiez votre connexion.")}</ErrorText> : <T variant="title">{t("People", "Personnes")}</T>}
+        {swipeFailed ? (
+          <ErrorText>{t("That didn't save. Check your connection.", "Ce choix n'a pas été enregistré. Vérifiez votre connexion.")}</ErrorText>
+        ) : swipeUndo.error ? (
+          <ErrorText>{swipeUndo.error}</ErrorText>
+        ) : swipeUndo.last ? (
+          <UndoBar
+            key={swipeUndo.last.key}
+            message={
+              swipeUndo.last.direction === "right"
+                ? t(`You said yes to ${swipeUndo.last.item.displayName}`, `Vous avez dit oui à ${swipeUndo.last.item.displayName}`)
+                : t(`Passed on ${swipeUndo.last.item.displayName}`, `Vous avez passé le profil de ${swipeUndo.last.item.displayName}`)
+            }
+            onUndo={() => void swipeUndo.undo()}
+            onExpire={swipeUndo.dismiss}
+          />
+        ) : (
+          <T variant="title">{t("People", "Personnes")}</T>
+        )}
       </View>
 
       <View style={styles.deck}>

@@ -16,6 +16,10 @@ export const DECK_PAGE_SIZE = 20;
 /** Below this many topic swipes, someone sees the shared starter topics first. */
 export const NEWCOMER_SWIPES = 20;
 export const PEOPLE_PAGE_SIZE = 20;
+/** How long the app offers to undo a swipe. */
+export const UNDO_SHOWN_MS = 5_000;
+/** How long the server still takes an undo. It leaves room for a slow network after the app stops offering it. */
+export const UNDO_WINDOW_MS = 30_000;
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;

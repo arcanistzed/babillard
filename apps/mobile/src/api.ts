@@ -90,6 +90,9 @@ export function friendlyError(error: unknown): string {
     starts_in_the_past: t("That time has already passed. Pick another.", "Cette heure est déjà passée. Choisissez-en une autre."),
     upload_failed: t("That photo didn't upload. Try a different one.", "Cette photo n'a pas pu être envoyée. Essayez-en une autre."),
     in_a_group: t("You're in a group on this topic. Leave the group from its chat first.", "Vous êtes dans un groupe sur ce sujet. Quittez d'abord le groupe depuis sa discussion."),
+    already_matched: t("Too late to undo. It already made a match or a group.", "Trop tard pour annuler. Ce choix a déjà mené à un jumelage ou à un groupe."),
+    undo_expired: t("Too late to undo.", "Trop tard pour annuler."),
+    nothing_to_undo: t("Too late to undo.", "Trop tard pour annuler."),
   };
   return messages[error.code] ?? t("Something went wrong. Try again.", "Un problème est survenu. Réessayez.");
 }

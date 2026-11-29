@@ -74,7 +74,36 @@ export default function ChatInfo() {
     ]);
   }
 
-  const blockedNames = detail.members.filter((member) => member.blockedByMe).map((member) => member.displayName);
+  function confirmEnd() {
+    const name = detail?.members.find((member) => member.id !== me?.id)?.displayName ?? t("They", "Cette personne");
+    Alert.alert(
+      t("End this chat?", "Mettre fin à cette discussion?"),
+      t(
+        `Neither of you can write here anymore, and it leaves both your chats. ${name} won't be told or blocked, and you won't see each other in People again.`,
+        `Aucun de vous deux ne pourra plus écrire ici, et la discussion disparaîtra de vos discussions. Aucun avis ne sera envoyé à ${name}, et personne ne sera bloqué. Vous ne vous verrez plus dans Personnes.`,
+      ),
+      [
+        { text: t("Keep chatting", "Continuer"), style: "cancel" },
+        {
+          text: t("End chat", "Mettre fin"),
+          style: "destructive",
+          onPress: async () => {
+            setError(null);
+            try {
+              await api.post(`/conversations/${id}/end`);
+            } catch (caught) {
+              setError(friendlyError(caught));
+              return;
+            }
+            await queryClient.invalidateQueries({ queryKey: ["inbox"] });
+            router.replace("/inbox");
+          },
+        },
+      ],
+    );
+  }
+
+  const blockedNames =detail.members.filter((member) => member.blockedByMe).map((member) => member.displayName);
 
   return (
     <ScrollView contentContainerStyle={[padding, styles.body]}>
@@ -136,7 +165,11 @@ export default function ChatInfo() {
 
       {detail.kind === "group" && detail.topic ? <Button label={t("Invite someone to this topic", "Inviter quelqu'un à ce sujet")} kind="secondary" onPress={() => inviteToTopic(detail.topic!)} /> : null}
       {error ? <ErrorText>{error}</ErrorText> : null}
-      {detail.kind === "group" ? <Button label={t("Leave group", "Quitter le groupe")} kind="danger" onPress={confirmLeave} /> : null}
+      {detail.kind === "group" ? (
+        <Button label={t("Leave group", "Quitter le groupe")} kind="danger" onPress={confirmLeave} />
+      ) : (
+        <Button label={t("End this chat", "Mettre fin à la discussion")} kind="danger" onPress={confirmEnd} />
+      )}
     </ScrollView>
   );
 }

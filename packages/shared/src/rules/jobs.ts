@@ -5,7 +5,7 @@ export interface MatchTiming {
   expiresAt: number;
   nudgedAt: number | null;
   lastUserMessageAt: number | null;
-  state: "active" | "expired" | "closed";
+  state: "active" | "expired" | "closed" | "ended";
 }
 
 export interface MeetupTiming {
