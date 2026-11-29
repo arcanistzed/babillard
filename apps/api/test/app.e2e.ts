@@ -3079,16 +3079,6 @@ describe("the app's API client", () => {
   });
 });
 
-/** Rows from the dev database, for checking what the Worker wrote. */
-function d1Rows<T = Record<string, unknown>>(command: string): T[] {
-  const output = execFileSync(join(apiDir, "../../node_modules/.bin/wrangler"), ["d1", "execute", "babillard", "--local", "--persist-to", DEV_DB, "--json", "--command", command], {
-    cwd: apiDir,
-    stdio: "pipe",
-    env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
-  }).toString();
-  return JSON.parse(output)[0].results as T[];
-}
-
 const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
 const metrics = async (query = "") => (await fetch(`${BASE}/admin/metrics.json${query}`)).json();
 
