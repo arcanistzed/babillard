@@ -292,7 +292,7 @@ export default function Chat() {
         options={{
           title: detail?.title ?? "",
           headerRight: () => (
-            <Pressable accessibilityRole="button" accessibilityLabel={t("About this chat", "À propos de cette discussion")} hitSlop={12} onPress={() => router.push(`/chat/${id}/info`)}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t("About this chat", "À propos de cette discussion")} onPress={() => router.push(`/chat/${id}/info`)} style={styles.infoButton}>
               <Ionicons name="information-circle-outline" size={26} color={theme.ink} />
             </Pressable>
           ),
@@ -344,6 +344,8 @@ const styles = StyleSheet.create({
   unreadable: { fontStyle: "italic" },
   time: { fontSize: 12, lineHeight: 16, marginTop: 2, marginHorizontal: 4 },
   composerArea: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
+  // Padding rather than hitSlop: the header slot is only as big as its content, and Android drops touches outside it. 26 + 2 × 11 = 48dp.
+  infoButton: { padding: 11 },
   openers: { gap: 8, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 8 },
   composer: { flexDirection: "row", alignItems: "flex-end", gap: 8, paddingHorizontal: 10 },
   meetButton: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, paddingHorizontal: 11, borderRadius: 12 },
