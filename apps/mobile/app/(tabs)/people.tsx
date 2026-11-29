@@ -39,7 +39,7 @@ function PersonFlyer({ person }: { person: PersonCard }) {
         {person.bio ? <T>{person.bio}</T> : null}
 
         <View style={styles.section}>
-          <T variant="heading">{t("You both picked", "Vos sujets en commun")}</T>
+          <T variant="heading">{t("You both joined", "Vos sujets en commun")}</T>
           {person.sharedTopics.slice(0, 3).map((topic) => (
             <T key={topic.id} variant="bodyBold">
               {topic.title}
@@ -58,7 +58,7 @@ function PersonFlyer({ person }: { person: PersonCard }) {
         </View>
 
         <T variant="small" muted>
-          {t("Into", "Intérêts:")} {listOf(person.fields.map((field) => fieldLabel(field)))}
+          {t("Interests:", "Intérêts:")} {listOf(person.fields.map((field) => fieldLabel(field)))}
         </T>
       </ScrollView>
       <Pressable
@@ -186,7 +186,7 @@ export default function People() {
             onSwipe={onSwipe}
             rightLabel={TALK_LABEL}
             leftLabel={PASS_LABEL}
-            describeCard={(person) => `${nameWithAge(person.displayName, person.age)}. ${t("You both picked", "Sujets en commun:")} ${person.sharedTopics.map((topic) => topic.title).join(", ")}.`}
+            describeCard={(person) => `${nameWithAge(person.displayName, person.age)}. ${t("You both joined", "Sujets en commun:")} ${person.sharedTopics.map((topic) => topic.title).join(", ")}.`}
             renderCard={(person) => <PersonFlyer person={person} />}
           />
         )}

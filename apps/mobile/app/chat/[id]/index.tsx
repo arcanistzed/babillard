@@ -12,6 +12,7 @@ import { messageTime, timeLeft } from "@/format";
 import { haptics } from "@/haptics";
 import { fonts, useTheme } from "@/theme";
 import { Chip, KeyboardScreen, LoadError, T, useBottomPadding } from "@/ui";
+import { useAnnounceMessages } from "@/useAnnounceMessages";
 import { useChat, type LocalMessage } from "@/useChat";
 import { isFrench, t } from "@/i18n";
 
@@ -37,6 +38,7 @@ export default function Chat() {
   const [openedAt] = useState(() => Date.now());
   const detail = conversation.data;
   const names = useMemo(() => new Map(detail?.members.map((member) => [member.id, member.displayName]) ?? []), [detail]);
+  useAnnounceMessages(messages, names, me?.id);
   const hasOwnMessage = messages.some((message) => message.kind === "text");
   // A meetup posts a message when it's proposed, confirmed, or cancelled. The card always shows its current state, so one is enough.
   const reversed = useMemo(() => {
@@ -143,7 +145,7 @@ export default function Chat() {
       {detail?.expiresAt && !hasOwnMessage ? (
         <View style={[styles.banner, { backgroundColor: theme.accent }]}>
           <T variant="small" style={{ color: theme.onAccent, fontFamily: fonts.bodyBold }}>
-            {t(`${timeLeft(detail.expiresAt)} left to say hi`, `Il reste ${timeLeft(detail.expiresAt)} pour dire bonjour`)}
+            {t(`Say hi within ${timeLeft(detail.expiresAt)} or this chat closes`, `Dites bonjour d'ici ${timeLeft(detail.expiresAt)}, sinon cette discussion se ferme`)}
           </T>
         </View>
       ) : null}
@@ -180,6 +182,7 @@ export default function Chat() {
             accessibilityRole="button"
             accessibilityLabel={t("Propose a meetup", "Proposer une rencontre")}
             onPress={() => router.push({ pathname: "/meetup/new", params: { conversationId: id } })}
+            hitSlop={4}
             style={[styles.meetButton, { backgroundColor: theme.accent }]}
           >
             <Ionicons name="calendar" size={18} color={theme.onAccent} />
@@ -195,7 +198,7 @@ export default function Chat() {
             accessibilityLabel={t("Write a message", "Écrire un message")}
             multiline
             maxLength={4000}
-            style={[styles.input, { color: theme.ink, backgroundColor: theme.surface, borderColor: theme.line, fontFamily: fonts.body }]}
+            style={[styles.input, { color: theme.ink, backgroundColor: theme.surface, borderColor: theme.control, fontFamily: fonts.body }]}
           />
           <Pressable accessibilityRole="button" accessibilityLabel={t("Send", "Envoyer")} accessibilityState={{ disabled: !draft.trim() }} disabled={!draft.trim()} onPress={() => submit()} hitSlop={6} style={[styles.send, { opacity: draft.trim() ? 1 : 0.35 }]}>
             <Ionicons name="send" size={24} color={theme.ink} />

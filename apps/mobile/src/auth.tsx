@@ -84,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [unreachable, checkSession]);
 
+  // Only registers a phone that already allows notifications. The app asks in context, on joining a first topic.
   useEffect(() => {
     if (me?.onboarded) void registerForPush();
   }, [me?.onboarded]);

@@ -126,12 +126,16 @@ function DeckCard<T>({
         accessibilityActions={
           isTop
             ? [
-                { name: "activate", label: rightLabel },
-                { name: "escape", label: leftLabel },
+                { name: "join", label: rightLabel },
+                { name: "pass", label: leftLabel },
               ]
             : undefined
         }
-        onAccessibilityAction={(event) => fling(event.nativeEvent.actionName === "activate" ? "right" : "left")}
+        // Named actions rather than "activate", so a double-tap meant for something else never joins or likes.
+        onAccessibilityAction={(event) => {
+          const action = event.nativeEvent.actionName;
+          if (action === "join" || action === "pass") fling(action === "join" ? "right" : "left");
+        }}
       >
         {renderCard(item, isTop, pull)}
         <Animated.View pointerEvents="none" style={[styles.stamp, styles.stampRight, rightStamp]}>

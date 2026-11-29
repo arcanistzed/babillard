@@ -73,10 +73,13 @@ export function MeetupCard({ id }: { id: string }) {
   const faded = (meetup.state === "cancelled" || ended) && !asking;
   const live = meetup.state === "confirmed" && !ended;
   return (
-    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: live ? theme.good : asking ? theme.accent : theme.ink, opacity: faded ? 0.65 : 1 }]}>
+    // A past or cancelled meetup steps back with a quieter edge and muted text, rather than fading below readable contrast.
+    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: live ? theme.good : asking ? theme.accent : faded ? theme.line : theme.ink }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={t("Open meetup details", "Ouvrir les détails de la rencontre")} onPress={() => router.push(`/meetup/${id}`)} style={styles.details}>
-        <T variant="heading">{describeWhen(meetup.startsAt).replace(/^./, (letter) => letter.toUpperCase())}</T>
-        <T>{meetup.venueNote || venueLabel(meetup.venueKind)}</T>
+        <T variant="heading" muted={faded}>
+          {describeWhen(meetup.startsAt).replace(/^./, (letter) => letter.toUpperCase())}
+        </T>
+        <T muted={faded}>{meetup.venueNote || venueLabel(meetup.venueKind)}</T>
         <T variant="small" style={{ fontFamily: fonts.bodyBold, color: live ? theme.good : theme.muted }}>
           {stateLine(meetup)}
         </T>
@@ -87,6 +90,7 @@ export function MeetupCard({ id }: { id: string }) {
         ) : null}
       </Pressable>
       <RsvpChips meetup={meetup} disabled={respond.isPending} onRespond={(response) => respond.mutate(response)} />
+      {respond.isError ? <ErrorText>{friendlyError(respond.error)}</ErrorText> : null}
     </View>
   );
 }

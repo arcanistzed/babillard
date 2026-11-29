@@ -2,7 +2,7 @@ import type { Field as FieldName, WordingSuggestion } from "@babillard/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Alert, StyleSheet, View } from "react-native";
 import { api, friendlyError } from "@/api";
 import { Button, Chip, ChipRow, ErrorText, Field, FormScreen, T } from "@/ui";
 import { FieldPicker } from "@/components/FieldPicker";
@@ -48,7 +48,10 @@ export default function NewTopic() {
     try {
       await api.post("/deck/topics", { kind, title: title.trim(), blurb: blurb.trim(), fieldTags });
       await queryClient.invalidateQueries({ queryKey: ["topics"] });
-      router.back();
+      // The server doesn't join the suggester to the topic, so this says how to.
+      Alert.alert(t("Sent for review", "Envoyé pour examen"), t("Others see it once it's approved. It's next in your deck, so you can join it now.", "Les autres le verront une fois approuvé. Il est le prochain dans vos sujets, vous pouvez donc le rejoindre dès maintenant."), [
+        { text: t("OK", "OK"), onPress: () => router.back() },
+      ]);
     } catch (caught) {
       setError(friendlyError(caught));
       setBusy(false);

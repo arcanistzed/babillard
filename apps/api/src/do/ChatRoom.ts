@@ -224,6 +224,7 @@ export class ChatRoom extends DurableObject<Env> {
           body: "New message",
           ...(profile?.name ? { fr: { title: profile.name, body: "Nouveau message" } } : {}),
           data: { screen: "chat", id: conversationId },
+          channel: "messages",
         }),
       );
     }

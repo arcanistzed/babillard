@@ -1,7 +1,7 @@
 import { GROUP_MAX_SIZE, GROUP_MIN_SIZE, type Field, type Lean, type Stance, type TopicCard } from "@babillard/shared";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { Extrapolation, FadeIn, interpolate, useAnimatedStyle, type SharedValue } from "react-native-reanimated";
-import { fonts, flyerInk } from "@/theme";
+import { fonts, flyerInk, useTheme } from "@/theme";
 import { fieldLabel, listOf, t } from "@/i18n";
 
 const STANCE_LABELS: Record<Stance, string> = { for: t("For", "Pour"), against: t("Against", "Contre"), unsure: t("Not sure", "J'hésite") };
@@ -57,18 +57,19 @@ export function Flyer({ topic, stance, onStance, isTop = true, pull, joined = fa
   const nearby = topic.pending ? t("In review", "En cours d'examen") : [nearbyLine(topic.nearbyCount), held].filter(Boolean).join(" · ") || null;
   const outcomes = topic.outcomes
     ? t(
-        `After meetups: ${topic.outcomes.mindChanged}% saw a mind change, ${topic.outcomes.meetAgain}% would meet again`,
-        `Après les rencontres: ${topic.outcomes.mindChanged} % ont vu quelqu'un changer d'avis, ${topic.outcomes.meetAgain} % se reverraient`,
+        `After meetups: ${topic.outcomes.mindChanged}% say someone changed their mind, ${topic.outcomes.meetAgain}% would meet again`,
+        `Après les rencontres: ${topic.outcomes.mindChanged} % disent que quelqu'un a changé d'avis, ${topic.outcomes.meetAgain} % se reverraient`,
       )
     : null;
   const { height } = useWindowDimensions();
+  const theme = useTheme();
   // Short screens, such as a 640dp phone, have no room for a long title at full size.
   const short = height < 720;
   const titleSize = (topic.title.length > 48 ? 32 : topic.title.length > 26 ? 38 : 46) * (short ? 0.75 : 1);
 
   return (
     <View style={styles.flyer} accessible={false}>
-      <View style={[styles.sheet, { backgroundColor: bg }]}>
+      <View style={[styles.sheet, { backgroundColor: bg, borderColor: theme.line }]}>
         {isQuestion ? (
           <Text style={[styles.questionMark, { color: fg }]} accessibilityElementsHidden importantForAccessibility="no">
             ?
@@ -123,7 +124,7 @@ const TAB_HEIGHT = 40;
 const styles = StyleSheet.create({
   flyer: { flex: 1 },
   hidden: { opacity: 0 },
-  sheet: { flex: 1, paddingHorizontal: 22, paddingTop: 22, paddingBottom: 14, overflow: "hidden", borderTopLeftRadius: 6, borderTopRightRadius: 6 },
+  sheet: { flex: 1, paddingHorizontal: 22, paddingTop: 22, paddingBottom: 14, overflow: "hidden", borderTopLeftRadius: 6, borderTopRightRadius: 6, borderWidth: 1, borderBottomWidth: 0 },
   questionMark: { position: "absolute", right: -18, top: -66, fontFamily: fonts.display, fontSize: 300, lineHeight: 340, opacity: 0.14 },
   fields: { fontFamily: fonts.bodyBold, fontSize: 15, lineHeight: 20 },
   middle: { flex: 1, justifyContent: "center", gap: 12 },
@@ -135,7 +136,7 @@ const styles = StyleSheet.create({
   leanBar: { flexDirection: "row", height: 8, borderRadius: 4, overflow: "hidden", gap: 2 },
   leanText: { fontFamily: fonts.bodyBold, fontSize: 13, lineHeight: 18 },
   stanceRow: { flexDirection: "row", gap: 8 },
-  stance: { flex: 1, minHeight: 44, borderWidth: 2, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  stance: { flex: 1, minHeight: 48, borderWidth: 2, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   stanceText: { fontFamily: fonts.bodyBold, fontSize: 15 },
   nearby: { fontFamily: fonts.bodyBold, fontSize: 15, lineHeight: 20 },
   tabs: { flexDirection: "row", height: TAB_HEIGHT, gap: 2 },

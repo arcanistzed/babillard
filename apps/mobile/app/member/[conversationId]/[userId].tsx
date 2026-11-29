@@ -50,7 +50,7 @@ export default function Member() {
         <ChipRow>{person.lookingFor.map((item) => <Chip key={item} label={lookingForLabel(item)} />)}</ChipRow>
       </View>
       <View style={styles.section}>
-        <T variant="heading">{t("Into", "Intérêts")}</T>
+        <T variant="heading">{t("Interests", "Intérêts")}</T>
         <ChipRow>{person.fields.map((item) => <Chip key={item} label={fieldLabel(item)} />)}</ChipRow>
       </View>
       <Button label={t("Report or block", "Signaler ou bloquer")} kind="danger" onPress={() => router.push({ pathname: "/report", params: { targetUserId: person.id, name: person.displayName, conversationId } })} />

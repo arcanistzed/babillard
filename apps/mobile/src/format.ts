@@ -1,4 +1,4 @@
-import { t } from "./i18n";
+import { dateLocale, t } from "./i18n";
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -11,10 +11,10 @@ function isSameDay(a: Date, b: Date): boolean {
 export function describeWhen(ms: number, now: Date = new Date()): string {
   const date = new Date(ms);
   // Non-breaking, so a narrow screen never splits "6:00 PM" or "18 h 00" over two lines.
-  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\u00a0");
+  const time = date.toLocaleTimeString(dateLocale, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\u00a0");
   if (isSameDay(date, now)) return t(`today at ${time}`, `aujourd'hui à ${time}`);
   if (isSameDay(date, new Date(now.getTime() + DAY))) return t(`tomorrow at ${time}`, `demain à ${time}`);
-  const day = date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const day = date.toLocaleDateString(dateLocale, { weekday: "short", month: "short", day: "numeric" });
   return t(`${day} at ${time}`, `${day} à ${time}`);
 }
 
@@ -29,5 +29,5 @@ export function timeLeft(expiresAt: number, now = Date.now()): string {
 }
 
 export function messageTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return new Date(ms).toLocaleTimeString(dateLocale, { hour: "numeric", minute: "2-digit" });
 }
