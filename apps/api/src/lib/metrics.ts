@@ -279,33 +279,20 @@ export interface Overview {
     /** The same counts for the period just before, to compare with: days 8–14 and 31–60 back. */
     previous: { wau: number; mau: number; signups7: number; signups30: number };
     pushTokens: number;
-    openReports: number;
   };
+  /** Meetups since the start: the ones people said happened are what Babillard is for. */
+  allTime: { met: number; confirmed: number; iphoneWaitlist: number };
   /** Things a moderator should look at, all zero on a quiet day. */
-  attention: { urgentReports: number; openReports: number; pendingTopics: number; newCrashes: number; serverErrors24h: number };
+  attention: { urgentReports: number; openReports: number; pendingTopics: number; pendingTakeaways: number; newCrashes: number; serverErrors24h: number };
   /** Cities by people set up there, with how many of them used the app in the last 7 days. */
   cities: { name: string; people: number; active7: number }[];
   versions: { appVersion: string; people: number }[];
-  platforms: { platform: string; people: number }[];
   daily: ({ day: string } & DayTotals)[];
   totals: DayTotals;
   /** Signup weeks, oldest first. `rates[k]` is the percentage active k weeks after the signup week, or null for weeks still to come. */
   retention: { week: string; size: number; rates: (number | null)[] }[];
   funnel: { step: string; people: number }[];
   topTopics: { id: string; title: string; joins: number }[];
-  crashes: ErrorGroup[];
-  serverErrors: ErrorGroup[];
-}
-
-export interface ErrorGroup {
-  fingerprint: string;
-  message: string;
-  count: number;
-  lastSeen: number;
-  firstSeen: number;
-  versions: string;
-  fatal?: boolean;
-  route?: string;
 }
 
 const RETENTION_WEEKS = 8;
@@ -318,9 +305,6 @@ function weekStart(day: string): string {
 }
 
 const num = (value: unknown) => Number(value ?? 0);
-
-/** The client_errors key for crashes reported before fingerprints existed. */
-export const LEGACY_FINGERPRINT = "legacy";
 
 export async function loadOverview(env: Env, range: Range, now = Date.now()): Promise<Overview> {
   const d1 = env.DB;
@@ -348,6 +332,10 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
          (SELECT count(*) FROM reports WHERE resolved_at IS NULL) AS openReports,
          (SELECT count(*) FROM reports WHERE resolved_at IS NULL AND reason IN (${URGENT_REASONS.map((reason) => `'${reason}'`).join(", ")})) AS urgentReports,
          (SELECT count(*) FROM topics WHERE status = 'pending') AS pendingTopics,
+         (SELECT count(*) FROM meetup_outcomes WHERE takeaway_status = 'pending') AS pendingTakeaways,
+         (SELECT count(DISTINCT meetup_id) FROM meetup_responses WHERE did_meet = 1) AS met,
+         (SELECT count(*) FROM meetups WHERE state IN ('confirmed', 'done')) AS confirmed,
+         (SELECT count(*) FROM iphone_waitlist) AS iphoneWaitlist,
          (SELECT count(*) FROM server_errors WHERE created_at >= ?1) AS serverErrors24h,
          (SELECT count(*) FROM (SELECT 1 FROM client_errors WHERE created_at >= ?2 GROUP BY fingerprint HAVING min(created_at) >= ?1)) AS newCrashes`,
     ).bind(now - DAY_MS, errorsSince),
@@ -359,7 +347,6 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
     d1.prepare("SELECT app_version AS appVersion, count(DISTINCT user_id) AS people FROM daily_activity WHERE day >= ?1 GROUP BY app_version ORDER BY people DESC LIMIT 12").bind(
       addDays(today, -6),
     ),
-    d1.prepare("SELECT platform, count(DISTINCT user_id) AS people FROM daily_activity WHERE day >= ?1 GROUP BY platform ORDER BY people DESC").bind(addDays(today, -6)),
     d1.prepare("SELECT CAST((created_at - ?1) / ?2 AS INTEGER) AS cohort, count(*) AS size FROM users WHERE created_at >= ?1 AND status != 'deleted' GROUP BY cohort").bind(cohortStart, WEEK_MS),
     d1.prepare(
       `SELECT CAST((u.created_at - ?1) / ?2 AS INTEGER) AS cohort, CAST(julianday(a.day) - julianday(?3) AS INTEGER) / 7 AS week, count(DISTINCT a.user_id) AS active
@@ -379,15 +366,6 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
     d1.prepare(
       "SELECT s.topic_id AS id, t.title AS title, count(*) AS joins FROM topic_swipes s JOIN topics t ON t.id = s.topic_id WHERE s.created_at >= ?1 AND s.direction = 'right' GROUP BY s.topic_id ORDER BY joins DESC LIMIT 10",
     ).bind(dayStart(from)),
-    d1.prepare(
-      `SELECT CASE WHEN fingerprint = '' THEN '${LEGACY_FINGERPRINT}' ELSE fingerprint END AS fingerprint, max(message) AS message, count(*) AS count, max(created_at) AS lastSeen, min(created_at) AS firstSeen,
-         group_concat(DISTINCT nullif(app_version, '')) AS versions, max(fatal) AS fatal
-       FROM client_errors WHERE created_at >= ?1 GROUP BY 1 ORDER BY count DESC, lastSeen DESC LIMIT 10`,
-    ).bind(errorsSince),
-    d1.prepare(
-      `SELECT fingerprint, max(message) AS message, count(*) AS count, max(created_at) AS lastSeen, min(created_at) AS firstSeen, group_concat(DISTINCT route) AS route, '' AS versions
-       FROM server_errors WHERE created_at >= ?1 GROUP BY fingerprint ORDER BY count DESC, lastSeen DESC LIMIT 10`,
-    ).bind(errorsSince),
   ];
   const [results, daily] = await Promise.all([d1.batch<Record<string, unknown>>(statements), dailySeries(env, from, today)]);
   const rows = results.map((result) => result.results);
@@ -395,10 +373,10 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
   const [activityRow] = rows[1]!;
   const [signupRow] = rows[2]!;
   const [healthRow] = rows[3]!;
-  const [funnelRow] = rows[9]!;
+  const [funnelRow] = rows[8]!;
 
-  const sizes = new Map(rows[7]!.map((row) => [num(row.cohort), num(row.size)]));
-  const activeIn = new Map(rows[8]!.map((row) => [`${num(row.cohort)}:${num(row.week)}`, num(row.active)]));
+  const sizes = new Map(rows[6]!.map((row) => [num(row.cohort), num(row.size)]));
+  const activeIn = new Map(rows[7]!.map((row) => [`${num(row.cohort)}:${num(row.week)}`, num(row.active)]));
   const currentWeek = RETENTION_WEEKS - 1;
   const retention = Array.from({ length: RETENTION_WEEKS }, (_, cohort) => {
     const size = sizes.get(cohort) ?? 0;
@@ -414,17 +392,6 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
   const totals = emptyDay();
   for (const day of daily) for (const metric of DAILY_METRICS) totals[metric] += day[metric];
 
-  const errorGroup = (row: Record<string, unknown>): ErrorGroup => ({
-    fingerprint: String(row.fingerprint),
-    message: String(row.message ?? ""),
-    count: num(row.count),
-    lastSeen: num(row.lastSeen),
-    firstSeen: num(row.firstSeen),
-    versions: String(row.versions ?? ""),
-    ...(row.fatal !== undefined ? { fatal: num(row.fatal) === 1 } : {}),
-    ...(row.route !== undefined ? { route: String(row.route ?? "") } : {}),
-  });
-
   return {
     generatedAt: new Date(now).toISOString(),
     range: { days: range, from, to: today },
@@ -437,18 +404,18 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
       signups: { today: num(signupRow?.today), last7: num(signupRow?.last7), last30: num(signupRow?.last30) },
       previous: { wau: num(activityRow?.wauPrev), mau: num(activityRow?.mauPrev), signups7: num(signupRow?.prev7), signups30: num(signupRow?.prev30) },
       pushTokens: num(healthRow?.pushTokens),
-      openReports: num(healthRow?.openReports),
     },
+    allTime: { met: num(healthRow?.met), confirmed: num(healthRow?.confirmed), iphoneWaitlist: num(healthRow?.iphoneWaitlist) },
     attention: {
       urgentReports: num(healthRow?.urgentReports),
       openReports: num(healthRow?.openReports),
       pendingTopics: num(healthRow?.pendingTopics),
+      pendingTakeaways: num(healthRow?.pendingTakeaways),
       newCrashes: num(healthRow?.newCrashes),
       serverErrors24h: num(healthRow?.serverErrors24h),
     },
     cities: rows[4]!.map((row) => ({ name: String(row.name), people: num(row.people), active7: num(row.active7) })),
     versions: rows[5]!.map((row) => ({ appVersion: String(row.appVersion ?? ""), people: num(row.people) })),
-    platforms: rows[6]!.map((row) => ({ platform: String(row.platform ?? ""), people: num(row.people) })),
     daily,
     totals,
     retention,
@@ -460,8 +427,6 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
       { step: "In a chat where people wrote", people: num(funnelRow?.chatted) },
       { step: "Met in person", people: num(funnelRow?.met) },
     ],
-    topTopics: rows[10]!.map((row) => ({ id: String(row.id), title: String(row.title), joins: num(row.joins) })),
-    crashes: rows[11]!.map(errorGroup),
-    serverErrors: rows[12]!.map(errorGroup),
+    topTopics: rows[9]!.map((row) => ({ id: String(row.id), title: String(row.title), joins: num(row.joins) })),
   };
 }

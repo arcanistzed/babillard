@@ -2749,7 +2749,7 @@ describe("crash reports and public pages", () => {
   });
 
   it("keeps an iPhone waitlist from a plain form, counts it for moderators, and tells nobody who is on it", async () => {
-    const waiting = async () => Number(/Waiting for an iPhone version<\/dt><dd>(\d+)</.exec(await adminPage("/admin"))?.[1]);
+    const waiting = async () => Number(/<strong>(\d+)<\/strong>waiting for an iPhone version/.exec(await adminPage("/admin"))?.[1]);
     const join = (fields: Record<string, string>, base = BASE) =>
       fetch(`${base}/iphone`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) });
 
@@ -2930,6 +2930,7 @@ describe("crash reports and public pages", () => {
     expect(await topicPage()).toContain("40% saw someone change their mind");
     const queue = await adminPage("/admin/takeaways");
     expect(queue).toContain("&lt;b&gt;Term limits&lt;/b&gt;");
+    expect(await adminPage("/admin")).toMatch(/<a href="\/admin\/takeaways">\d+ takeaways? awaiting review<\/a>/);
     expect((await adminPost(`/admin/takeaways/${first.id}/${first.a.id}`, { action: "approved" })).status).toBe(302);
     const published = await topicPage();
     expect(published).toContain("&lt;b&gt;Term limits&lt;/b&gt; mattered less than we thought");
@@ -3161,11 +3162,13 @@ describe("usage dashboard", () => {
     expect(users.signups.last7).toBeGreaterThanOrEqual(users.signups.today);
     expect(users.signups.last30).toBeGreaterThanOrEqual(users.signups.last7);
     expect(data.versions).toContainEqual({ appVersion: "ghost", people: 3 });
-    expect(data.platforms.find((row: { platform: string }) => row.platform === "android").people).toBeGreaterThanOrEqual(3);
+    // The platform is still recorded, for when there's an iPhone version, though the overview doesn't show it yet.
+    expect(d1Rows<{ n: number }>("SELECT count(DISTINCT user_id) AS n FROM daily_activity WHERE platform = 'android' AND app_version = 'ghost'")[0]!.n).toBeGreaterThanOrEqual(3);
     expect(data.cities[0].people).toBeGreaterThanOrEqual(1);
     expect(data.cities[0].active7).toBeLessThanOrEqual(data.cities[0].people);
     expect(users.previous).toEqual({ wau: expect.any(Number), mau: expect.any(Number), signups7: expect.any(Number), signups30: expect.any(Number) });
     expect(data.attention.openReports).toBeGreaterThanOrEqual(data.attention.urgentReports);
+    expect(data.allTime.confirmed).toBeGreaterThanOrEqual(data.allTime.met);
 
     const [signedUp, onboarded, joined, ...rest] = data.funnel.map((step: { people: number }) => step.people);
     expect(signedUp).toBeGreaterThanOrEqual(onboarded);
@@ -3224,9 +3227,7 @@ describe("usage dashboard", () => {
     expect(detail).toContain("GET /me");
     expect((await fetch(`${BASE}/admin/server-errors/0000000000000000`)).status).toBe(404);
 
-    const data = await metrics();
-    expect(data.serverErrors.find((group: { fingerprint: string }) => group.fingerprint === recorded[0]!.fingerprint).count).toBe(2);
-    expect(data.daily.at(-1).server_errors).toBeGreaterThanOrEqual(2);
+    expect((await metrics()).daily.at(-1).server_errors).toBeGreaterThanOrEqual(2);
   });
 
   it("groups crash reports by fingerprint across builds, and shows the version, update, screen and phone", async () => {
@@ -3254,14 +3255,16 @@ describe("usage dashboard", () => {
     expect(list).toContain(`/admin/crashes/${fingerprint}`);
     const detail = await adminPage(`/admin/crashes/${fingerprint}`);
     for (const text of ["8.1.0", "8.2.0", "topic/[id]", "Pixel 10", "0b9f0e2c", "abc123"]) expect(detail).toContain(text);
-    expect((await metrics()).crashes.find((group: { fingerprint: string }) => group.fingerprint === fingerprint).versions).toMatch(/8\.1\.0/);
+    expect(list).toMatch(/versions [^<]*8\.1\.0/);
   });
 
   it("renders the overview with charts, a range picker, and the moderation counts", async () => {
     const overview = await adminPage("/admin");
-    for (const text of ["People active each day", "Signups each day", "Retention", "Funnel", "Top cities", "App versions", "Health", "Waiting for an iPhone version", 'href="/admin/server-errors"', "Android vitals"]) {
+    for (const text of ["meetups that really happened", "People active each day", "Signups each day", "Retention", "Funnel", "Top cities", "App versions", "Health", "waiting for an iPhone version", 'href="/admin/server-errors"']) {
       expect(overview).toContain(text);
     }
+    // Numbers shown elsewhere, and sections with nothing to show yet, stay off the overview.
+    for (const text of ["stickiness", "Platforms", "All time", "Top app crashes", "Topic swipes", "metrics.json"]) expect(overview).not.toContain(text);
     expect(overview).toMatch(/<svg viewBox="0 0 720 180" role="img" aria-labelledby="dau-title dau-desc" class="wide">/);
     expect(overview).toContain('<a href="/admin?days=30" aria-current="page">');
     expect(overview).not.toContain("<script");

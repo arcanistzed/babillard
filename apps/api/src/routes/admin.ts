@@ -1,5 +1,5 @@
 import { defaultOpeners, FIELD_LABELS, FIELDS, type Field } from "@babillard/shared";
-import { and, desc, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, like, or, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
@@ -17,7 +17,7 @@ import { sendPush } from "../lib/push";
 import { CHART_STYLE } from "../lib/charts";
 import { BRAND_STYLE } from "../lib/page";
 import { renderOverview } from "../lib/dashboard";
-import { DAILY_METRICS, LEGACY_FINGERPRINT, loadOverview, parseRange } from "../lib/metrics";
+import { DAILY_METRICS, loadOverview, parseRange } from "../lib/metrics";
 import type { AppEnv } from "../types";
 import { joinCohort } from "./deck";
 
@@ -169,31 +169,8 @@ const admin = new Hono<AppEnv>();
 admin.use("*", contextStorage(), requireAccess, csrf());
 
 admin.get("/", async (c) => {
-  const db = getDb(c.env);
-  const count = async (query: Promise<{ count: number }[]>) => (await query)[0]?.count ?? 0;
-  const counter = sql<number>`count(*)`;
-  const [members, matches, groups, confirmed, met, openReports, pendingTopics, iphone] = await Promise.all([
-    count(db.select({ count: counter }).from(schema.users).where(and(eq(schema.users.status, "active"), isNotNull(schema.users.onboardedAt)))),
-    count(db.select({ count: counter }).from(schema.matches)),
-    count(db.select({ count: counter }).from(schema.conversations).where(eq(schema.conversations.kind, "group"))),
-    count(db.select({ count: counter }).from(schema.meetups).where(sql`${schema.meetups.state} IN ('confirmed', 'done')`)),
-    count(db.select({ count: sql<number>`count(DISTINCT ${schema.meetupResponses.meetupId})` }).from(schema.meetupResponses).where(eq(schema.meetupResponses.didMeet, true))),
-    count(db.select({ count: counter }).from(schema.reports).where(isNull(schema.reports.resolvedAt))),
-    count(db.select({ count: counter }).from(schema.topics).where(eq(schema.topics.status, "pending"))),
-    count(db.select({ count: counter }).from(schema.iphoneWaitlist)),
-  ]);
-  const allTime = html`<dl>
-    <dt><strong>Meetups that really happened</strong></dt><dd><strong>${met}</strong></dd>
-    <dt>Meetups confirmed</dt><dd>${confirmed}</dd>
-    <dt>Matches</dt><dd>${matches}</dd>
-    <dt>Groups</dt><dd>${groups}</dd>
-    <dt>Members</dt><dd>${members}</dd>
-    <dt>Open reports</dt><dd>${openReports}</dd>
-    <dt>Topics awaiting review</dt><dd>${pendingTopics}</dd>
-    <dt>Waiting for an iPhone version</dt><dd>${iphone}</dd>
-  </dl>`;
   const overview = await loadOverview(c.env, parseRange(c.req.query("days")));
-  return c.html(page("Overview", renderOverview(overview, allTime)));
+  return c.html(page("Overview", renderOverview(overview)));
 });
 
 /** The overview's numbers, for scripts and spreadsheets. Behind the same Access check as every admin page. */
@@ -699,7 +676,6 @@ admin.get("/history", async (c) => {
 
 
 const ERROR_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-const NATIVE_NOTE = html`<p class="muted">Only JavaScript errors reach this page. Native crashes and freezes don't; for installs from Google Play, see Android vitals in the Play Console.</p>`;
 const when = (ms: number) => new Date(ms).toUTCString();
 
 /** How often each value of one column appears among an error's reports, most common first. */
@@ -712,13 +688,10 @@ function breakdown(title: string, rows: { value: string; count: number }[]) {
   </section>`;
 }
 
-/** Crashes reported before fingerprints existed have an empty one, so they're grouped under a name a link can carry. */
-const clientFingerprint = sql<string>`CASE WHEN ${schema.clientErrors.fingerprint} = '' THEN ${LEGACY_FINGERPRINT} ELSE ${schema.clientErrors.fingerprint} END`;
-
 admin.get("/crashes", async (c) => {
   const rows = await getDb(c.env)
     .select({
-      fingerprint: clientFingerprint,
+      fingerprint: schema.clientErrors.fingerprint,
       message: sql<string>`max(${schema.clientErrors.message})`,
       count: sql<number>`count(*)`,
       latest: sql<number>`max(${schema.clientErrors.createdAt})`,
@@ -727,13 +700,14 @@ admin.get("/crashes", async (c) => {
     })
     .from(schema.clientErrors)
     .where(gt(schema.clientErrors.createdAt, Date.now() - ERROR_WINDOW_MS))
-    .groupBy(clientFingerprint)
+    .groupBy(schema.clientErrors.fingerprint)
     .orderBy(desc(sql`max(${schema.clientErrors.createdAt})`))
     .limit(50);
   return c.html(
     page(
       "Crashes, last 30 days",
-      html`${NATIVE_NOTE}${rows.length
+      html`<p class="muted">Only JavaScript errors reach this page. Native crashes and freezes don't.</p>
+        ${rows.length
         ? rows.map(
             (row) => html`<article>
               <p><a href="/admin/crashes/${row.fingerprint}"><strong class="${row.fatal ? "urgent" : ""}">${row.message}</strong></a></p>
@@ -748,7 +722,7 @@ admin.get("/crashes", async (c) => {
 admin.get("/crashes/:fingerprint", async (c) => {
   const db = getDb(c.env);
   const key = c.req.param("fingerprint");
-  const match = and(eq(schema.clientErrors.fingerprint, key === LEGACY_FINGERPRINT ? "" : key), gt(schema.clientErrors.createdAt, Date.now() - ERROR_WINDOW_MS));
+  const match = and(eq(schema.clientErrors.fingerprint, key), gt(schema.clientErrors.createdAt, Date.now() - ERROR_WINDOW_MS));
   const countBy = (column: SQLiteColumn) =>
     db
       .select({ value: sql<string>`${column}`, count: sql<number>`count(*)` })
@@ -757,14 +731,13 @@ admin.get("/crashes/:fingerprint", async (c) => {
       .groupBy(column)
       .orderBy(desc(sql`count(*)`))
       .limit(15);
-  const [recent, versions, updates, systems, devices, routes, platforms] = await Promise.all([
+  const [recent, versions, updates, systems, devices, routes] = await Promise.all([
     db.select().from(schema.clientErrors).where(match).orderBy(desc(schema.clientErrors.createdAt)).limit(20),
     countBy(schema.clientErrors.appVersion),
     countBy(schema.clientErrors.updateId),
     countBy(schema.clientErrors.osVersion),
     countBy(schema.clientErrors.deviceModel),
     countBy(schema.clientErrors.route),
-    countBy(schema.clientErrors.platform),
   ]);
   const [latest] = recent;
   if (!latest) throw fail(404, "not_found");
@@ -774,12 +747,11 @@ admin.get("/crashes/:fingerprint", async (c) => {
       "Crash",
       html`<p><strong class="${latest.fatal ? "urgent" : ""}">${latest.message}</strong></p>
         <p class="muted">${plural(total, "report")} in the last 30 days, latest ${when(latest.createdAt)}. Fingerprint ${key}.</p>
-        ${NATIVE_NOTE}
         <h2>Latest stack</h2>
         <pre>${latest.stack || "(none)"}</pre>
         <div class="columns">
           ${breakdown("App versions", versions)} ${breakdown("Over-the-air updates", updates)} ${breakdown("Screens", routes)}
-          ${breakdown("Android versions", systems)} ${breakdown("Phones", devices)} ${breakdown("Platforms", platforms)}
+          ${breakdown("Android versions", systems)} ${breakdown("Phones", devices)}
         </div>
         <h2>Latest reports</h2>
         <table>
