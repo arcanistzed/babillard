@@ -1,8 +1,9 @@
 import { defaultOpeners, FIELD_LABELS, FIELDS, type Field } from "@babillard/shared";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
-import { html } from "hono/html";
+import { html, raw } from "hono/html";
 import { createMiddleware } from "hono/factory";
 import { verifyWithJwks } from "hono/utils/jwt/jwt";
 import { getDb, schema } from "../db";
@@ -12,6 +13,9 @@ import { avatarUrl } from "../lib/config";
 import { aiAvailable, draftForModerator, type PlaceChoice } from "../lib/ai";
 import { banUser, isUrgentReason, logModeration, REASON_LABELS, sendConductWarning } from "../lib/moderation";
 import { sendPush } from "../lib/push";
+import { CHART_STYLE } from "../lib/charts";
+import { renderOverview } from "../lib/dashboard";
+import { LEGACY_FINGERPRINT, loadOverview, parseRange } from "../lib/metrics";
 import type { AppEnv } from "../types";
 import { joinCohort } from "./deck";
 
@@ -49,32 +53,46 @@ function page(title: string, body: unknown) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${title} · Babillard admin</title>
         <style>
-          body { font: 15px/1.5 system-ui, sans-serif; max-width: 56rem; margin: 2rem auto; padding: 0 1rem; color: #1f2430; }
-          nav a { margin-right: 1rem; }
-          article { border: 1px solid #d9dce3; border-radius: 0.5rem; padding: 0.75rem 1rem; margin: 0.75rem 0; }
-          blockquote { margin: 0.5rem 0; padding-left: 0.75rem; border-left: 3px solid #d9dce3; color: #4b5262; }
+          :root { color-scheme: light dark; --ink: #1f2430; --muted: #5f6675; --line: #d9dce3; --bg: #ffffff; --panel: #f4f5f8; --accent: #3b5bdb; --urgent: #b3261e; --notice-bg: #fdecea; --notice-ink: #8c1d18; }
+          @media (prefers-color-scheme: dark) {
+            :root { --ink: #e4e6ee; --muted: #a2a8b8; --line: #3a3f4e; --bg: #15171c; --panel: #20232b; --accent: #8fa6ff; --urgent: #ff8a80; --notice-bg: #3d1f1d; --notice-ink: #ffb4ab; }
+          }
+          body { font: 15px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; color: var(--ink); background: var(--bg); }
+          a { color: var(--accent); }
+          nav a { margin-right: 1rem; display: inline-block; }
+          article { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem 1rem; margin: 0.75rem 0; }
+          blockquote { margin: 0.5rem 0; padding-left: 0.75rem; border-left: 3px solid var(--line); color: var(--muted); }
           button { margin-right: 0.5rem; padding: 0.35rem 0.75rem; }
           dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
           dd { margin: 0; font-variant-numeric: tabular-nums; }
-          .urgent { color: #b3261e; font-weight: 700; }
-          .notice { padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #fdecea; color: #8c1d18; }
-          .chat { list-style: none; margin: 0.5rem 0; padding: 0.5rem 0.75rem; background: #f4f5f8; border-radius: 0.5rem; }
+          .urgent { color: var(--urgent); font-weight: 700; }
+          .notice { padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: var(--notice-bg); color: var(--notice-ink); }
+          .chat { list-style: none; margin: 0.5rem 0; padding: 0.5rem 0.75rem; background: var(--panel); border-radius: 0.5rem; }
           .chat li { margin: 0.2rem 0; }
-          .chat .reported { font-weight: 700; color: #8c1d18; }
-          .muted { color: #5f6675; }
+          .chat .reported { font-weight: 700; color: var(--notice-ink); }
+          .muted { color: var(--muted); }
+          .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+          .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.75rem; margin: 1rem 0; padding: 0; list-style: none; }
+          .tiles li { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.6rem 0.8rem; }
+          .tiles strong { display: block; font-size: 1.6rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+          .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0 1.5rem; }
+          .range a[aria-current="page"] { font-weight: 700; color: var(--ink); text-decoration: none; }
+          h2 { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
           table { border-collapse: collapse; width: 100%; }
-          td, th { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid #d9dce3; }
+          caption { text-align: left; padding: 0.25rem 0; }
+          td, th { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); }
           input[type="search"] { padding: 0.35rem 0.5rem; min-width: 18rem; }
           .stack { display: grid; gap: 0.5rem; }
           .stack label { display: grid; gap: 0.2rem; }
           .stack input:not([type="checkbox"]), .stack textarea, .stack select { font: inherit; padding: 0.35rem 0.5rem; }
           .stack .check { display: inline-flex; gap: 0.3rem; margin-right: 0.75rem; }
-          fieldset { border: 1px solid #d9dce3; border-radius: 0.5rem; }
+          fieldset { border: 1px solid var(--line); border-radius: 0.5rem; }
           pre { overflow-x: auto; font-size: 0.8rem; }
+          ${raw(CHART_STYLE)}
         </style>
       </head>
       <body>
-        <nav><a href="/admin">Overview</a><a href="/admin/reports">Reports</a><a href="/admin/topics">Topics</a><a href="/admin/takeaways">Takeaways</a><a href="/admin/users">People</a><a href="/admin/history">History</a><a href="/admin/crashes">Crashes</a></nav>
+        <nav><a href="/admin">Overview</a><a href="/admin/reports">Reports</a><a href="/admin/topics">Topics</a><a href="/admin/takeaways">Takeaways</a><a href="/admin/users">People</a><a href="/admin/history">History</a><a href="/admin/crashes">Crashes</a><a href="/admin/server-errors">Server errors</a></nav>
         <h1>${title}</h1>
         ${body}
       </body>
@@ -98,21 +116,24 @@ admin.get("/", async (c) => {
     count(db.select({ count: counter }).from(schema.topics).where(eq(schema.topics.status, "pending"))),
     count(db.select({ count: counter }).from(schema.iphoneWaitlist)),
   ]);
-  return c.html(
-    page(
-      "Overview",
-      html`<dl>
-        <dt><strong>Meetups that really happened</strong></dt><dd><strong>${met}</strong></dd>
-        <dt>Meetups confirmed</dt><dd>${confirmed}</dd>
-        <dt>Matches</dt><dd>${matches}</dd>
-        <dt>Groups</dt><dd>${groups}</dd>
-        <dt>Members</dt><dd>${members}</dd>
-        <dt>Open reports</dt><dd>${openReports}</dd>
-        <dt>Topics awaiting review</dt><dd>${pendingTopics}</dd>
-        <dt>Waiting for an iPhone version</dt><dd>${iphone}</dd>
-      </dl>`,
-    ),
-  );
+  const allTime = html`<dl>
+    <dt><strong>Meetups that really happened</strong></dt><dd><strong>${met}</strong></dd>
+    <dt>Meetups confirmed</dt><dd>${confirmed}</dd>
+    <dt>Matches</dt><dd>${matches}</dd>
+    <dt>Groups</dt><dd>${groups}</dd>
+    <dt>Members</dt><dd>${members}</dd>
+    <dt>Open reports</dt><dd>${openReports}</dd>
+    <dt>Topics awaiting review</dt><dd>${pendingTopics}</dd>
+    <dt>Waiting for an iPhone version</dt><dd>${iphone}</dd>
+  </dl>`;
+  const overview = await loadOverview(c.env, parseRange(c.req.query("days")));
+  return c.html(page("Overview", renderOverview(overview, allTime)));
+});
+
+/** The overview's numbers, for scripts and spreadsheets. Behind the same Access check as every admin page. */
+admin.get("/metrics.json", async (c) => {
+  c.header("cache-control", "no-store");
+  return c.json(await loadOverview(c.env, parseRange(c.req.query("days"))));
 });
 
 const ERRORS: Record<string, string> = {
@@ -600,35 +621,158 @@ admin.get("/history", async (c) => {
   );
 });
 
+
+const ERROR_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const NATIVE_NOTE = html`<p class="muted">Only JavaScript errors reach this page. Native crashes and freezes don't; for installs from Google Play, see Android vitals in the Play Console.</p>`;
+const when = (ms: number) => new Date(ms).toUTCString();
+
+/** How often each value of one column appears among an error's reports, most common first. */
+function breakdown(title: string, rows: { value: string; count: number }[]) {
+  return html`<section>
+    <h3>${title}</h3>
+    ${rows.length
+      ? html`<table><tbody>${rows.map((row) => html`<tr><td>${row.value || html`<span class="muted">none</span>`}</td><td>${row.count}</td></tr>`)}</tbody></table>`
+      : html`<p class="muted">None.</p>`}
+  </section>`;
+}
+
+/** Crashes reported before fingerprints existed have an empty one, so they're grouped under a name a link can carry. */
+const clientFingerprint = sql<string>`CASE WHEN ${schema.clientErrors.fingerprint} = '' THEN ${LEGACY_FINGERPRINT} ELSE ${schema.clientErrors.fingerprint} END`;
+
 admin.get("/crashes", async (c) => {
-  const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
   const rows = await getDb(c.env)
     .select({
-      message: schema.clientErrors.message,
+      fingerprint: clientFingerprint,
+      message: sql<string>`max(${schema.clientErrors.message})`,
       count: sql<number>`count(*)`,
       latest: sql<number>`max(${schema.clientErrors.createdAt})`,
-      appVersion: sql<string>`max(${schema.clientErrors.appVersion})`,
-      platform: sql<string>`max(${schema.clientErrors.platform})`,
-      stack: sql<string>`max(${schema.clientErrors.stack})`,
+      versions: sql<string | null>`group_concat(DISTINCT nullif(${schema.clientErrors.appVersion}, ''))`,
       fatal: sql<number>`max(${schema.clientErrors.fatal})`,
     })
     .from(schema.clientErrors)
-    .where(gt(schema.clientErrors.createdAt, since))
-    .groupBy(schema.clientErrors.message)
+    .where(gt(schema.clientErrors.createdAt, Date.now() - ERROR_WINDOW_MS))
+    .groupBy(clientFingerprint)
     .orderBy(desc(sql`max(${schema.clientErrors.createdAt})`))
     .limit(50);
   return c.html(
     page(
       "Crashes, last 30 days",
-      rows.length
+      html`${NATIVE_NOTE}${rows.length
         ? rows.map(
             (row) => html`<article>
-              <p><strong class="${row.fatal ? "urgent" : ""}">${row.message}</strong></p>
-              <p class="muted">${plural(row.count, "time")}, latest ${new Date(row.latest).toUTCString()}, ${row.platform} ${row.appVersion}</p>
-              <details><summary>Stack</summary><pre>${row.stack}</pre></details>
+              <p><a href="/admin/crashes/${row.fingerprint}"><strong class="${row.fatal ? "urgent" : ""}">${row.message}</strong></a></p>
+              <p class="muted">${plural(row.count, "time")}, latest ${when(row.latest)}, versions ${row.versions ?? "unknown"}</p>
             </article>`,
           )
-        : html`<p>None.</p>`,
+        : html`<p>None.</p>`}`,
+    ),
+  );
+});
+
+admin.get("/crashes/:fingerprint", async (c) => {
+  const db = getDb(c.env);
+  const key = c.req.param("fingerprint");
+  const match = and(eq(schema.clientErrors.fingerprint, key === LEGACY_FINGERPRINT ? "" : key), gt(schema.clientErrors.createdAt, Date.now() - ERROR_WINDOW_MS));
+  const countBy = (column: SQLiteColumn) =>
+    db
+      .select({ value: sql<string>`${column}`, count: sql<number>`count(*)` })
+      .from(schema.clientErrors)
+      .where(match)
+      .groupBy(column)
+      .orderBy(desc(sql`count(*)`))
+      .limit(15);
+  const [recent, versions, updates, systems, devices, routes, platforms] = await Promise.all([
+    db.select().from(schema.clientErrors).where(match).orderBy(desc(schema.clientErrors.createdAt)).limit(20),
+    countBy(schema.clientErrors.appVersion),
+    countBy(schema.clientErrors.updateId),
+    countBy(schema.clientErrors.osVersion),
+    countBy(schema.clientErrors.deviceModel),
+    countBy(schema.clientErrors.route),
+    countBy(schema.clientErrors.platform),
+  ]);
+  const [latest] = recent;
+  if (!latest) throw fail(404, "not_found");
+  const total = versions.reduce((sum, row) => sum + row.count, 0);
+  return c.html(
+    page(
+      "Crash",
+      html`<p><strong class="${latest.fatal ? "urgent" : ""}">${latest.message}</strong></p>
+        <p class="muted">${plural(total, "report")} in the last 30 days, latest ${when(latest.createdAt)}. Fingerprint ${key}.</p>
+        ${NATIVE_NOTE}
+        <h2>Latest stack</h2>
+        <pre>${latest.stack || "(none)"}</pre>
+        <div class="columns">
+          ${breakdown("App versions", versions)} ${breakdown("Over-the-air updates", updates)} ${breakdown("Screens", routes)}
+          ${breakdown("Android versions", systems)} ${breakdown("Phones", devices)} ${breakdown("Platforms", platforms)}
+        </div>
+        <h2>Latest reports</h2>
+        <table>
+          <thead>
+            <tr><th scope="col">When</th><th scope="col">Version</th><th scope="col">Update</th><th scope="col">Runtime</th><th scope="col">Screen</th><th scope="col">Phone</th></tr>
+          </thead>
+          <tbody>
+            ${recent.map(
+              (row) =>
+                html`<tr><td>${when(row.createdAt)}</td><td>${row.appVersion}</td><td>${row.updateId.slice(0, 8) || "built-in"}</td><td>${row.runtimeVersion}</td><td>${row.route}</td><td>${row.deviceModel} ${row.osVersion}</td></tr>`,
+            )}
+          </tbody>
+        </table>`,
+    ),
+  );
+});
+
+admin.get("/server-errors", async (c) => {
+  const rows = await getDb(c.env)
+    .select({
+      fingerprint: schema.serverErrors.fingerprint,
+      message: sql<string>`max(${schema.serverErrors.message})`,
+      count: sql<number>`count(*)`,
+      latest: sql<number>`max(${schema.serverErrors.createdAt})`,
+      routes: sql<string>`group_concat(DISTINCT ${schema.serverErrors.method} || ' ' || ${schema.serverErrors.route})`,
+    })
+    .from(schema.serverErrors)
+    .where(gt(schema.serverErrors.createdAt, Date.now() - ERROR_WINDOW_MS))
+    .groupBy(schema.serverErrors.fingerprint)
+    .orderBy(desc(sql`max(${schema.serverErrors.createdAt})`))
+    .limit(50);
+  return c.html(
+    page(
+      "Server errors, last 30 days",
+      html`<p class="muted">Requests the API failed with an unexpected error (status 500). Answers it gives on purpose, such as "not found", aren't counted.</p>
+        ${rows.length
+          ? rows.map(
+              (row) => html`<article>
+                <p><a href="/admin/server-errors/${row.fingerprint}"><strong>${row.message}</strong></a></p>
+                <p class="muted">${plural(row.count, "time")}, latest ${when(row.latest)}, on ${row.routes}</p>
+              </article>`,
+            )
+          : html`<p>None.</p>`}`,
+    ),
+  );
+});
+
+admin.get("/server-errors/:fingerprint", async (c) => {
+  const key = c.req.param("fingerprint");
+  const recent = await getDb(c.env)
+    .select()
+    .from(schema.serverErrors)
+    .where(and(eq(schema.serverErrors.fingerprint, key), gt(schema.serverErrors.createdAt, Date.now() - ERROR_WINDOW_MS)))
+    .orderBy(desc(schema.serverErrors.createdAt))
+    .limit(20);
+  const [latest] = recent;
+  if (!latest) throw fail(404, "not_found");
+  return c.html(
+    page(
+      "Server error",
+      html`<p><strong>${latest.message}</strong></p>
+        <p class="muted">Latest ${when(latest.createdAt)} on ${latest.method} ${latest.route}. Fingerprint ${key}.</p>
+        <h2>Latest stack</h2>
+        <pre>${latest.stack || "(none)"}</pre>
+        <h2>Latest occurrences</h2>
+        <table>
+          <thead><tr><th scope="col">When</th><th scope="col">Route</th></tr></thead>
+          <tbody>${recent.map((row) => html`<tr><td>${when(row.createdAt)}</td><td>${row.method} ${row.route}</td></tr>`)}</tbody>
+        </table>`,
     ),
   );
 });

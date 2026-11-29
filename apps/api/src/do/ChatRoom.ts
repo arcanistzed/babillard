@@ -3,6 +3,7 @@ import { MESSAGE_PAGE_SIZE, sendMessageSchema, type ChatMessage, type Envelope, 
 import { and, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { blockedWith, blockedWithAmong } from "../lib/blocks";
+import { counterStatement } from "../lib/metrics";
 import { newId } from "../lib/tokens";
 import { sendPush } from "../lib/push";
 
@@ -223,6 +224,8 @@ export class ChatRoom extends DurableObject<Env> {
             hiddenFrom.length ? notInArray(schema.conversationMembers.userId, hiddenFrom) : undefined,
           ),
         ),
+      // Only a daily total for the dashboard: no sender, chat, or contents.
+      counterStatement(db, "messages", now),
     ]));
 
     const connected = this.connectedUserIds();

@@ -11,12 +11,14 @@ import { Stack, router, usePathname, useSegments, type ErrorBoundaryProps } from
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef } from "react";
-import { AppState, StyleSheet, useColorScheme, View } from "react-native";
+import Constants from "expo-constants";
+import { AppState, Platform, StyleSheet, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { AuthProvider, useAuth } from "@/auth";
 import { UpdateRequired, useAppUpdate, useUpdateOffer } from "@/components/AppUpdate";
 import { Unreachable } from "@/components/Unreachable";
-import { installCrashReporter, reportCrash } from "@/crashReporter";
+import { setClientInfo } from "@/api";
+import { installCrashReporter, reportCrash, setCrashRoute } from "@/crashReporter";
 import { keepLink, takeLink } from "@/pendingLink";
 import { fonts, useTheme } from "@/theme";
 import { Button, T } from "@/ui";
@@ -24,6 +26,7 @@ import { t } from "@/i18n";
 
 void SplashScreen.preventAutoHideAsync();
 installCrashReporter();
+setClientInfo(Constants.expoConfig?.version ?? "", Platform.OS);
 
 /** expo-router shows this in place of any screen that throws while rendering. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -61,6 +64,9 @@ function useRouteGuard() {
   const { ready, me, unreachable } = useAuth();
   const segments = useSegments();
   const pathname = usePathname();
+
+  // The route pattern, such as "chat/[id]", so a crash report says which screen without any IDs.
+  useEffect(() => setCrashRoute(segments.join("/")), [segments]);
 
   useEffect(() => {
     // A session that couldn't be checked is still a session, so it never goes to sign-in.

@@ -4,6 +4,7 @@ import { blockedEmailTombstone, deletedEmail, releaseUnblockedTombstones } from 
 import { emptyGroups, purgeChats } from "./chatRooms";
 import { cohortsHolding, forgetInCohorts } from "./cohorts";
 import { settleUpcomingMeetups } from "./meetupState";
+import { counterStatement } from "./metrics";
 
 /**
  * Removes everything personal about someone. An empty row stays so that other people's conversations keep working.
@@ -13,7 +14,7 @@ import { settleUpcomingMeetups } from "./meetupState";
 export async function deleteAccount(env: Env, id: string): Promise<void> {
   const db = getDb(env);
   const [[account], theirBlocks] = await Promise.all([
-    db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, id)),
+    db.select({ email: schema.users.email, status: schema.users.status }).from(schema.users).where(eq(schema.users.id, id)),
     db.select({ id: schema.blocks.blockedId }).from(schema.blocks).where(eq(schema.blocks.blockerId, id)),
   ]);
   const hashed = !account ? deletedEmail(id) : account.email.endsWith("@deleted.invalid") ? account.email : await blockedEmailTombstone(env.AUTH_SECRET, account.email);
@@ -51,6 +52,9 @@ export async function deleteAccount(env: Env, id: string): Promise<void> {
     db.delete(schema.deviceKeys).where(eq(schema.deviceKeys.userId, id)),
     db.delete(schema.sessions).where(eq(schema.sessions.userId, id)),
     db.delete(schema.profiles).where(eq(schema.profiles.userId, id)),
+    // The days this person was active go too. Only daily totals that don't name anyone stay.
+    db.delete(schema.dailyActivity).where(eq(schema.dailyActivity.userId, id)),
+    ...(account && account.status !== "deleted" ? [counterStatement(db, "accounts_deleted")] : []),
     db
       .update(schema.users)
       .set({ status: "deleted", email: keptEmail, dob: null, institutionDomain: null, verifiedInstitution: false, cityId: null, campusId: null })

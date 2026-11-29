@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { NONCE, secureHeaders } from "hono/secure-headers";
 import { runSweep } from "./cron";
+import { getDb } from "./db";
+import { recordServerError } from "./lib/metrics";
 import admin from "./routes/admin";
 import auth from "./routes/auth";
 import clientErrors from "./routes/clientErrors";
@@ -23,6 +25,8 @@ const app = new Hono<AppEnv>();
 app.onError((error, c) => {
   if (error instanceof HTTPException) return error.getResponse();
   console.error(JSON.stringify({ event: "unhandled_error", path: c.req.path, error: String(error), stack: error.stack }));
+  // Kept for the admin dashboard. It stores the route pattern rather than the path, so no IDs.
+  c.executionCtx.waitUntil(recordServerError(getDb(c.env), { method: c.req.method, routePath: c.req.routePath, path: c.req.path }, error));
   return c.json({ error: "internal_error" }, 500);
 });
 app.notFound(notFoundPage);
