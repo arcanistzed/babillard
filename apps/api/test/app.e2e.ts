@@ -3125,29 +3125,37 @@ const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
 const metrics = async (query = "") => (await fetch(`${BASE}/admin/metrics.json${query}`)).json();
 
 describe("usage dashboard", () => {
-  it("counts each person active once a day, with the app version and platform the app sends", async () => {
+  it("counts each person active once a day, with the app version, update and platform the app sends", async () => {
     const someone = await person("london");
     const today = utcDay();
-    const activity = () => d1Rows<{ day: string; platform: string; app_version: string }>(`SELECT day, platform, app_version FROM daily_activity WHERE user_id = '${someone.id}'`);
-    const fromApp = (version: string, platform = "android") =>
-      fetch(`${BASE}/me`, { headers: { authorization: `Bearer ${someone.token}`, "x-app-version": version, "x-platform": platform } });
+    const update = "0b9e6a1c-3f2d-4e5a-8b7c-1d2e3f4a5b6c";
+    const activity = () =>
+      d1Rows<{ day: string; platform: string; app_version: string; update_id: string }>(`SELECT day, platform, app_version, update_id FROM daily_activity WHERE user_id = '${someone.id}'`);
+    const fromApp = (version: string, platform = "android", updateId = update.toUpperCase()) =>
+      fetch(`${BASE}/me`, { headers: { authorization: `Bearer ${someone.token}`, "x-app-version": version, "x-platform": platform, "x-update-id": updateId } });
 
     // Signing up and setting up already made today's row, without the app's headers.
     await waitFor(async () => activity(), (rows) => rows.length === 1, "first activity row");
     expect((await fromApp("9.9.1")).status).toBe(200);
     await sleep(500);
-    expect(activity()).toEqual([{ day: today, platform: "", app_version: "" }]);
+    expect(activity()).toEqual([{ day: today, platform: "", app_version: "", update_id: "" }]);
 
     // As if the last request were two days ago: the next one is the first of a new day, and writes again.
     d1(`UPDATE users SET last_active_at = ${Date.now() - 2 * 86_400_000} WHERE id = '${someone.id}'`);
     expect((await fromApp("9.9.1")).status).toBe(200);
     await waitFor(async () => activity(), (rows) => rows[0]?.app_version === "9.9.1", "activity with version");
-    expect(activity()).toEqual([{ day: today, platform: "android", app_version: "9.9.1" }]);
+    expect(activity()).toEqual([{ day: today, platform: "android", app_version: "9.9.1", update_id: update }]);
 
-    // Later requests the same day write nothing, and headers that aren't a version or platform are never stored.
-    expect((await fromApp("<b>9.9.2</b>", "toaster")).status).toBe(200);
+    // Later requests the same day write nothing, and headers that aren't a version, platform or update are never stored.
+    expect((await fromApp("<b>9.9.2</b>", "toaster", "<script>")).status).toBe(200);
     await sleep(500);
-    expect(activity()).toEqual([{ day: today, platform: "android", app_version: "9.9.1" }]);
+    expect(activity()).toEqual([{ day: today, platform: "android", app_version: "9.9.1", update_id: update }]);
+    d1(`UPDATE users SET last_active_at = ${Date.now() - 2 * 86_400_000} WHERE id = '${someone.id}'`);
+    expect((await fromApp("9.9.1", "android", "not-an-update")).status).toBe(200);
+    await waitFor(async () => activity(), (rows) => rows[0]?.update_id === "", "update dropped");
+    d1(`UPDATE users SET last_active_at = ${Date.now() - 2 * 86_400_000} WHERE id = '${someone.id}'`);
+    expect((await fromApp("9.9.1", "android", "embedded")).status).toBe(200);
+    await waitFor(async () => activity(), (rows) => rows[0]?.update_id === "embedded", "built-in update");
     const [user] = d1Rows<{ last_active_at: number }>(`SELECT last_active_at FROM users WHERE id = '${someone.id}'`);
     expect(utcDay(user!.last_active_at)).toBe(today);
   });
@@ -3183,7 +3191,9 @@ describe("usage dashboard", () => {
     expect(d1Rows<{ value: number }>(`SELECT value FROM daily_metrics WHERE metric = 'active' AND day = '${threeDaysAgo}'`)[0]!.value).toBeGreaterThanOrEqual(3);
     expect(d1Rows(`SELECT day FROM daily_metrics WHERE day = '${today}'`)).toEqual([]);
 
+    // Run alone, nothing else has joined a topic yet, and the funnel needs someone who has.
     const someone = await person("london");
+    await someone.post("/deck/topics/film-as-an-art-form/swipe", { direction: "right" });
     const data = await metrics("?days=30");
     expect(data.range).toEqual({ days: 30, from: utcDay(Date.now() - 29 * 86_400_000), to: today });
     expect(data.daily).toHaveLength(30);
@@ -3343,6 +3353,9 @@ describe("usage dashboard", () => {
       `INSERT OR REPLACE INTO daily_activity (day, user_id, platform, app_version) VALUES ${[1, 2].map((i) => `('${today}', 'release-${i}', 'android', '9.10.0')`).join(", ")}, ('${tenDaysAgo}', 'release-3', 'android', '9.9.0'), ('${today}', 'release-3', 'android', '9.10.0')`,
     );
     d1(
+      `UPDATE daily_activity SET update_id = CASE user_id WHEN 'release-1' THEN 'embedded' ELSE 'abcdef12-0000-4000-8000-000000000000' END WHERE user_id LIKE 'release-%' AND app_version = '9.10.0'`,
+    );
+    d1(
       `INSERT INTO client_errors (id, message, stack, fatal, platform, app_version, fingerprint, created_at) VALUES ('release-crash-1', 'boom', '', 1, 'android', '9.9.0', 'releaseprint', ${Date.now()}), ('release-crash-2', 'boom', '', 0, 'android', '9.9.0', 'releaseprint', ${Date.now()})`,
     );
     try {
@@ -3352,11 +3365,15 @@ describe("usage dashboard", () => {
       expect(releases).toMatch(/<strong>0\.2\.1<\/strong>Android version offered/);
       const row = (version: string) => releases.match(new RegExp(`<th scope="row">\\s*${version.replaceAll(".", "\\.")}[\\s\\S]*?</tr>`))?.[0] ?? "";
       // 9.10.0 sorts above 9.9.0 by version, not as text. Someone who updated counts under both.
-      const order = [...releases.matchAll(/<th scope="row">\s*([^\s<]+)/g)].map((match) => match[1]).filter((version) => version === "9.10.0" || version === "9.9.0");
+      const order = [...releases.slice(0, releases.indexOf("Over-the-air updates in use")).matchAll(/<th scope="row">\s*([^\s<]+)/g)].map((match) => match[1]).filter((version) => version === "9.10.0" || version === "9.9.0");
       expect(order).toEqual(["9.10.0", "9.9.0"]);
       expect(row("9.10.0").match(/<td>(\d+)<\/td>/)?.[1]).toBe("3");
       expect(row("9.9.0")).toContain("2, 1 fatal");
       expect(row("9.9.0")).toContain(tenDaysAgo);
+      // Each update people ran this week, by version: two on one update, one on the build's own.
+      const updates = releases.slice(releases.indexOf("Over-the-air updates in use"));
+      expect(updates).toMatch(/<code title="abcdef12-0000-4000-8000-000000000000">abcdef12<\/code><\/td><td>2<\/td>/);
+      expect(updates).toMatch(/Built into the install<\/td><td>1<\/td>/);
     } finally {
       d1("DELETE FROM client_errors WHERE fingerprint = 'releaseprint'");
       d1("DELETE FROM daily_activity WHERE user_id LIKE 'release-%'");

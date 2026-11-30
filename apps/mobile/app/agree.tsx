@@ -29,7 +29,7 @@ export default function Agree() {
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.body}>
-        <T variant="title">{t("Our terms have changed", "Nos conditions ont changé")}</T>
+        <T variant="title">{t("Our terms and privacy policy have changed", "Nos conditions et notre politique de confidentialité ont changé")}</T>
         <TermsAgreement agreed={agreed} onChange={setAgreed} />
         {error ? <ErrorText>{error}</ErrorText> : null}
       </View>

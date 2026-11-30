@@ -12,7 +12,7 @@ export const LEGAL_PATHS: Record<LegalPage, Record<Language, string>> = {
 
 const privacyEn = `# Privacy policy
 
-Last updated: November 28, 2026
+Last updated: November 29, 2026
 
 Babillard helps people find others nearby who want to talk about the same topics, then meet in person. In this policy, "we" means the operator of Babillard, named in our Terms of use. We're based in Canada. Our privacy officer is responsible for how we handle your information. Questions and requests go to privacy@babillard.app.
 
@@ -24,7 +24,7 @@ Babillard helps people find others nearby who want to talk about the same topics
 
 **Device details.** A push notification token if you allow notifications, and your phone's public encryption key. Your IP address reaches our host with every request, and we use it to slow down abuse of sign-in. Our host keeps request logs, including IP addresses, for up to a week.
 
-**Usage records.** On each day you use the app, we note the date, your account ID, your platform (Android or iPhone), and the app version. From these and the records above, we count totals such as how many people use the app each day, how many come back in the weeks after signing up, how many messages are sent, and which app versions are in use, so we can see whether Babillard is working and what to improve. We count messages without reading them or noting who sent them. These records stay in our own database. We use no third-party analytics in the app, no advertising ID, and no IP address for them, and we don't share or sell them. We keep each day's record for 400 days, or until you delete your account. After that, only totals that don't identify anyone remain.
+**Usage records.** On each day you use the app, we note the date, your account ID, your platform (Android or iPhone), and the app version and update. From these and the records above, we count totals such as how many people use the app each day, how many come back in the weeks after signing up, how many messages are sent, and which app versions are in use, so we can see whether Babillard is working and what to improve. We count messages without reading them or noting who sent them. These records stay in our own database. We use no third-party analytics in the app, no advertising ID, and no IP address for them, and we don't share or sell them. We keep each day's record for 400 days, or until you delete your account. After that, only totals that don't identify anyone remain.
 
 **Crash reports.** If the app crashes it sends the error message, the technical trace, which kind of screen you were on (not what was on it), your platform, your phone's model and Android version, and the app version and update. These reports carry no account ID or name, and we delete them after 30 days. An error message could in rare cases contain text from the screen you were on. When our server hits an unexpected error, it keeps the error and the kind of request, also without an account ID, for 30 days.
 
@@ -217,7 +217,7 @@ Safety concerns, including anything involving a child: safety@babillard.app. Hel
 
 const privacyFr = `# Politique de confidentialité
 
-Dernière mise à jour: 28 novembre 2026
+Dernière mise à jour: 29 novembre 2026
 
 Babillard aide les gens à trouver des personnes près de chez eux qui veulent parler des mêmes sujets, puis à se rencontrer en personne. Dans cette politique, « nous » désigne l'exploitant de Babillard, nommé dans nos Conditions d'utilisation. Nous sommes établis au Canada. Notre responsable de la protection des renseignements personnels répond de la façon dont nous traitons vos renseignements. Adressez vos questions et demandes à privacy@babillard.app.
 
@@ -229,7 +229,7 @@ Babillard aide les gens à trouver des personnes près de chez eux qui veulent p
 
 **Renseignements sur l'appareil.** Un jeton de notification si vous autorisez les notifications, et la clé publique de chiffrement de votre téléphone. Votre adresse IP parvient à notre hébergeur à chaque requête, et nous l'utilisons pour limiter les abus à la connexion. Notre hébergeur conserve les journaux de requêtes, y compris les adresses IP, jusqu'à une semaine.
 
-**Données d'utilisation.** Chaque jour où vous utilisez l'application, nous notons la date, votre identifiant de compte, votre plateforme (Android ou iPhone) et la version de l'application. À partir de ces données et de celles décrites plus haut, nous comptons des totaux, comme le nombre de personnes qui utilisent l'application chaque jour, combien reviennent dans les semaines suivant leur inscription, combien de messages sont envoyés et quelles versions de l'application sont utilisées, pour voir si Babillard fonctionne et ce qu'il faut améliorer. Nous comptons les messages sans les lire ni noter qui les envoie. Ces données restent dans notre propre base de données. Nous n'utilisons dans l'application aucun service d'analyse tiers, aucun identifiant publicitaire et aucune adresse IP pour elles, et nous ne les communiquons ni ne les vendons. Nous conservons la donnée de chaque jour pendant 400 jours, ou jusqu'à la suppression de votre compte. Ensuite, il ne reste que des totaux qui ne permettent d'identifier personne.
+**Données d'utilisation.** Chaque jour où vous utilisez l'application, nous notons la date, votre identifiant de compte, votre plateforme (Android ou iPhone) ainsi que la version et la mise à jour de l'application. À partir de ces données et de celles décrites plus haut, nous comptons des totaux, comme le nombre de personnes qui utilisent l'application chaque jour, combien reviennent dans les semaines suivant leur inscription, combien de messages sont envoyés et quelles versions de l'application sont utilisées, pour voir si Babillard fonctionne et ce qu'il faut améliorer. Nous comptons les messages sans les lire ni noter qui les envoie. Ces données restent dans notre propre base de données. Nous n'utilisons dans l'application aucun service d'analyse tiers, aucun identifiant publicitaire et aucune adresse IP pour elles, et nous ne les communiquons ni ne les vendons. Nous conservons la donnée de chaque jour pendant 400 jours, ou jusqu'à la suppression de votre compte. Ensuite, il ne reste que des totaux qui ne permettent d'identifier personne.
 
 **Rapports de plantage.** Si l'application plante, elle envoie le message d'erreur, la trace technique, le type d'écran affiché (pas son contenu), votre plateforme, le modèle et la version d'Android de votre téléphone, ainsi que la version et la mise à jour de l'application. Ces rapports ne contiennent ni identifiant de compte ni nom, et nous les supprimons après 30 jours. Dans de rares cas, un message d'erreur pourrait contenir du texte de l'écran affiché. Quand notre serveur rencontre une erreur imprévue, il conserve l'erreur et le type de requête, aussi sans identifiant de compte, pendant 30 jours.
 

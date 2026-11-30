@@ -1,0 +1,1 @@
+ALTER TABLE `daily_activity` ADD `update_id` text DEFAULT '' NOT NULL;

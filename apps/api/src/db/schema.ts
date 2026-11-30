@@ -395,6 +395,8 @@ export const dailyActivity = sqliteTable(
     userId: text("user_id").notNull(),
     platform: text("platform").notNull().default(""),
     appVersion: text("app_version").notNull().default(""),
+    /** The over-the-air update the app was running: its ID, "embedded" for the one built in, or empty from apps before 30 Nov 2026. */
+    updateId: text("update_id").notNull().default(""),
   },
   (t) => [primaryKey({ columns: [t.day, t.userId] }), index("daily_activity_user_idx").on(t.userId, t.day)],
 );

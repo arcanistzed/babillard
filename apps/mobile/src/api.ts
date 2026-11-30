@@ -4,9 +4,12 @@ export const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://10.0.2.2:8787
 
 let CLIENT_HEADERS: Record<string, string> = {};
 
-/** Lets the server count active people by app version and platform. Nothing that identifies the phone. Set once at startup. */
-export function setClientInfo(appVersion: string, platform: string): void {
-  CLIENT_HEADERS = { "x-app-version": appVersion, "x-platform": platform };
+/**
+ * Lets the server count active people by app version, over-the-air update and platform. Nothing that identifies the phone.
+ * Set once at startup. `updateId` is "embedded" when the app runs the update built into the install.
+ */
+export function setClientInfo(appVersion: string, platform: string, updateId: string): void {
+  CLIENT_HEADERS = { "x-app-version": appVersion, "x-platform": platform, ...(updateId ? { "x-update-id": updateId } : {}) };
 }
 
 export class ApiError extends Error {

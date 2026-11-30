@@ -32,16 +32,24 @@ export function dayStart(day: string): number {
 
 const PLATFORMS = new Set(["android", "ios", "web"]);
 const VERSION = /^[0-9A-Za-z.+-]{1,20}$/;
+const UPDATE_ID = /^(embedded|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+export interface ClientInfo {
+  platform: string;
+  appVersion: string;
+  updateId: string;
+}
 
 /** What the app says about itself in its headers. Anything unexpected is dropped rather than stored. */
-export function clientInfo(c: Context): { platform: string; appVersion: string } {
+export function clientInfo(c: Context): ClientInfo {
   const platform = c.req.header("x-platform")?.toLowerCase() ?? "";
   const appVersion = c.req.header("x-app-version") ?? "";
-  return { platform: PLATFORMS.has(platform) ? platform : "", appVersion: VERSION.test(appVersion) ? appVersion : "" };
+  const updateId = c.req.header("x-update-id")?.toLowerCase() ?? "";
+  return { platform: PLATFORMS.has(platform) ? platform : "", appVersion: VERSION.test(appVersion) ? appVersion : "", updateId: UPDATE_ID.test(updateId) ? updateId : "" };
 }
 
 /** Marks someone active today. The caller runs it at most once a day per person, with the lastActiveAt update. */
-export function activityStatement(db: Db, userId: string, day: string, info: { platform: string; appVersion: string }) {
+export function activityStatement(db: Db, userId: string, day: string, info: ClientInfo) {
   return db
     .insert(schema.dailyActivity)
     .values({ day, userId, ...info })

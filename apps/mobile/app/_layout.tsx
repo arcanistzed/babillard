@@ -12,6 +12,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef } from "react";
 import Constants from "expo-constants";
+import * as Updates from "expo-updates";
 import { AppState, Platform, StyleSheet, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { AuthProvider, useAuth } from "@/auth";
@@ -26,7 +27,7 @@ import { t } from "@/i18n";
 
 void SplashScreen.preventAutoHideAsync();
 installCrashReporter();
-setClientInfo(Constants.expoConfig?.version ?? "", Platform.OS);
+setClientInfo(Constants.expoConfig?.version ?? "", Platform.OS, Updates.isEmbeddedLaunch ? "embedded" : (Updates.updateId ?? ""));
 
 /** expo-router shows this in place of any screen that throws while rendering. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
