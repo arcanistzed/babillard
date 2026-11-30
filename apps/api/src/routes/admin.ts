@@ -17,6 +17,7 @@ import { sendPush } from "../lib/push";
 import { CHART_STYLE } from "../lib/charts";
 import { BRAND_STYLE } from "../lib/page";
 import { renderOverview } from "../lib/dashboard";
+import { loadReleases, renderReleases } from "../lib/releases";
 import { DAILY_METRICS, loadOverview, parseRange } from "../lib/metrics";
 import type { AppEnv } from "../types";
 import { joinCohort } from "./deck";
@@ -54,6 +55,7 @@ const NAV = [
   ["/admin/takeaways", "Takeaways"],
   ["/admin/users", "People"],
   ["/admin/history", "History"],
+  ["/admin/releases", "Releases"],
   ["/admin/crashes", "Crashes"],
   ["/admin/server-errors", "Server errors"],
 ] as const;
@@ -687,6 +689,8 @@ function breakdown(title: string, rows: { value: string; count: number }[]) {
       : html`<p class="muted">None.</p>`}
   </section>`;
 }
+
+admin.get("/releases", async (c) => c.html(page("Releases", renderReleases(await loadReleases(c.env)))));
 
 admin.get("/crashes", async (c) => {
   const rows = await getDb(c.env)

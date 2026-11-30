@@ -286,7 +286,6 @@ export interface Overview {
   attention: { urgentReports: number; openReports: number; pendingTopics: number; pendingTakeaways: number; newCrashes: number; serverErrors24h: number };
   /** Cities by people set up there, with how many of them used the app in the last 7 days. */
   cities: { name: string; people: number; active7: number }[];
-  versions: { appVersion: string; people: number }[];
   daily: ({ day: string } & DayTotals)[];
   totals: DayTotals;
   /** Signup weeks, oldest first. `rates[k]` is the percentage active k weeks after the signup week, or null for weeks still to come. */
@@ -344,9 +343,6 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
          sum(EXISTS (SELECT 1 FROM daily_activity a WHERE a.user_id = u.id AND a.day >= ?1)) AS active7
        FROM users u LEFT JOIN localities l ON l.id = u.city_id WHERE u.status = 'active' AND u.onboarded_at IS NOT NULL GROUP BY u.city_id ORDER BY people DESC LIMIT 10`,
     ).bind(addDays(today, -6)),
-    d1.prepare("SELECT app_version AS appVersion, count(DISTINCT user_id) AS people FROM daily_activity WHERE day >= ?1 GROUP BY app_version ORDER BY people DESC LIMIT 12").bind(
-      addDays(today, -6),
-    ),
     d1.prepare("SELECT CAST((created_at - ?1) / ?2 AS INTEGER) AS cohort, count(*) AS size FROM users WHERE created_at >= ?1 AND status != 'deleted' GROUP BY cohort").bind(cohortStart, WEEK_MS),
     d1.prepare(
       `SELECT CAST((u.created_at - ?1) / ?2 AS INTEGER) AS cohort, CAST(julianday(a.day) - julianday(?3) AS INTEGER) / 7 AS week, count(DISTINCT a.user_id) AS active
@@ -373,10 +369,10 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
   const [activityRow] = rows[1]!;
   const [signupRow] = rows[2]!;
   const [healthRow] = rows[3]!;
-  const [funnelRow] = rows[8]!;
+  const [funnelRow] = rows[7]!;
 
-  const sizes = new Map(rows[6]!.map((row) => [num(row.cohort), num(row.size)]));
-  const activeIn = new Map(rows[7]!.map((row) => [`${num(row.cohort)}:${num(row.week)}`, num(row.active)]));
+  const sizes = new Map(rows[5]!.map((row) => [num(row.cohort), num(row.size)]));
+  const activeIn = new Map(rows[6]!.map((row) => [`${num(row.cohort)}:${num(row.week)}`, num(row.active)]));
   const currentWeek = RETENTION_WEEKS - 1;
   const retention = Array.from({ length: RETENTION_WEEKS }, (_, cohort) => {
     const size = sizes.get(cohort) ?? 0;
@@ -415,7 +411,6 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
       serverErrors24h: num(healthRow?.serverErrors24h),
     },
     cities: rows[4]!.map((row) => ({ name: String(row.name), people: num(row.people), active7: num(row.active7) })),
-    versions: rows[5]!.map((row) => ({ appVersion: String(row.appVersion ?? ""), people: num(row.people) })),
     daily,
     totals,
     retention,
@@ -427,6 +422,6 @@ export async function loadOverview(env: Env, range: Range, now = Date.now()): Pr
       { step: "In a chat where people wrote", people: num(funnelRow?.chatted) },
       { step: "Met in person", people: num(funnelRow?.met) },
     ],
-    topTopics: rows[9]!.map((row) => ({ id: String(row.id), title: String(row.title), joins: num(row.joins) })),
+    topTopics: rows[8]!.map((row) => ({ id: String(row.id), title: String(row.title), joins: num(row.joins) })),
   };
 }

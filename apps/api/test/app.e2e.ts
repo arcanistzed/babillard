@@ -3202,7 +3202,6 @@ describe("usage dashboard", () => {
     expect(users.signups.today).toBeGreaterThanOrEqual(1);
     expect(users.signups.last7).toBeGreaterThanOrEqual(users.signups.today);
     expect(users.signups.last30).toBeGreaterThanOrEqual(users.signups.last7);
-    expect(data.versions).toContainEqual({ appVersion: "ghost", people: 3 });
     // The platform is still recorded, for when there's an iPhone version, though the overview doesn't show it yet.
     expect(d1Rows<{ n: number }>("SELECT count(DISTINCT user_id) AS n FROM daily_activity WHERE platform = 'android' AND app_version = 'ghost'")[0]!.n).toBeGreaterThanOrEqual(3);
     expect(data.cities[0].people).toBeGreaterThanOrEqual(1);
@@ -3337,13 +3336,40 @@ describe("usage dashboard", () => {
     }
   });
 
+  it("shows each version's people and crash reports on the Releases page, newest first", async () => {
+    const today = utcDay();
+    const tenDaysAgo = utcDay(Date.now() - 10 * 86_400_000);
+    d1(
+      `INSERT OR REPLACE INTO daily_activity (day, user_id, platform, app_version) VALUES ${[1, 2].map((i) => `('${today}', 'release-${i}', 'android', '9.10.0')`).join(", ")}, ('${tenDaysAgo}', 'release-3', 'android', '9.9.0'), ('${today}', 'release-3', 'android', '9.10.0')`,
+    );
+    d1(
+      `INSERT INTO client_errors (id, message, stack, fatal, platform, app_version, fingerprint, created_at) VALUES ('release-crash-1', 'boom', '', 1, 'android', '9.9.0', 'releaseprint', ${Date.now()}), ('release-crash-2', 'boom', '', 0, 'android', '9.9.0', 'releaseprint', ${Date.now()})`,
+    );
+    try {
+      const releases = await adminPage("/admin/releases");
+      expect(releases).toContain('<a href="/admin/releases" aria-current="page">');
+      // The live version comes from the Worker's settings.
+      expect(releases).toMatch(/<strong>0\.2\.1<\/strong>Android version offered/);
+      const row = (version: string) => releases.match(new RegExp(`<th scope="row">\\s*${version.replaceAll(".", "\\.")}[\\s\\S]*?</tr>`))?.[0] ?? "";
+      // 9.10.0 sorts above 9.9.0 by version, not as text. Someone who updated counts under both.
+      const order = [...releases.matchAll(/<th scope="row">\s*([^\s<]+)/g)].map((match) => match[1]).filter((version) => version === "9.10.0" || version === "9.9.0");
+      expect(order).toEqual(["9.10.0", "9.9.0"]);
+      expect(row("9.10.0").match(/<td>(\d+)<\/td>/)?.[1]).toBe("3");
+      expect(row("9.9.0")).toContain("2, 1 fatal");
+      expect(row("9.9.0")).toContain(tenDaysAgo);
+    } finally {
+      d1("DELETE FROM client_errors WHERE fingerprint = 'releaseprint'");
+      d1("DELETE FROM daily_activity WHERE user_id LIKE 'release-%'");
+    }
+  });
+
   it("renders the overview with charts, a range picker, and the moderation counts", async () => {
     const overview = await adminPage("/admin");
-    for (const text of ["meetups that really happened", "People active each day", "Signups each day", "Retention", "Funnel", "Top cities", "App versions", "Health", "waiting for an iPhone version", 'href="/admin/server-errors"']) {
+    for (const text of ["meetups that really happened", "People active each day", "Signups each day", "Retention", "Funnel", "Top cities", "Health", 'href="/admin/releases"', "waiting for an iPhone version", 'href="/admin/server-errors"']) {
       expect(overview).toContain(text);
     }
     // Numbers shown elsewhere, and sections with nothing to show yet, stay off the overview.
-    for (const text of ["stickiness", "Platforms", "All time", "Top app crashes", "Topic swipes", "metrics.json"]) expect(overview).not.toContain(text);
+    for (const text of ["stickiness", "Platforms", "App versions", "All time", "Top app crashes", "Topic swipes", "metrics.json"]) expect(overview).not.toContain(text);
     expect(overview).toMatch(/<svg viewBox="0 0 720 180" role="img" aria-labelledby="dau-title dau-desc" class="wide">/);
     expect(overview).toContain('<a href="/admin?days=30" aria-current="page">');
     expect(overview).not.toContain("<script");

@@ -117,11 +117,6 @@ export function renderOverview(overview: Overview) {
       overview.cities.map((city) => ({ label: city.name, value: city.people, extra: city.active7 })),
       ["City", "People", "Active, 7 days"],
     )}
-    <h3>App versions, last 7 days</h3>
-    ${rankedTable(
-      overview.versions.map((version) => ({ label: version.appVersion || "Unknown (older app)", value: version.people })),
-      ["Version", "People"],
-    )}
 
     <h2>Engagement</h2>
     <div class="columns">${charts(ENGAGEMENT)}</div>
