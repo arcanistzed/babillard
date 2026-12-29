@@ -89,4 +89,4 @@ Babillard est réservé aux personnes de 18 ans et plus. L'application est gratu
 - First-party usage analytics (daily active use per account, app version, platform, counts of product events such as swipes and matches) stay in our own database and aren't shared. Mark them as linked to the account if the stored rows carry an account ID.
 
 - Data is encrypted in transit, nothing is sold or shared for advertising, and people can delete their account in the app.
-- Cloudflare, Amazon, Expo, Google, Apple, and Anthropic process data for us as service providers, which Play doesn't count as sharing.
+- Cloudflare, Amazon, Expo, Google, and Apple (and Anthropic, if `AI_PROVIDER` is set to it) process data for us as service providers, which Play doesn't count as sharing.

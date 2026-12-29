@@ -5,7 +5,7 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --test-scheduled",
+    "dev": "wrangler dev --local --test-scheduled",
     "deploy": "node ../site/scripts/build.ts && wrangler deploy",
     "types": "wrangler types --strict-vars=false",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",

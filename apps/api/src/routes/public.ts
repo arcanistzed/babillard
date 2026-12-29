@@ -3,7 +3,8 @@ import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { html, raw } from "hono/html";
 import { getDb, schema } from "../db";
-import { LEGAL_PATHS, LEGAL_TEXT, type Language, type LegalPage } from "../legal/content";
+import { LEGAL_PATHS, legalText, type Language, type LegalPage } from "../legal/content";
+import { aiProvider, type AiProvider } from "../lib/ai";
 import { isDevMode } from "../lib/config";
 import { buildIcs } from "../lib/ics";
 import { localizeTopic, requestLanguage, venueNames } from "../lib/language";
@@ -137,9 +138,9 @@ const LEGAL_DESCRIPTIONS: Record<LegalPage, Record<Language, string>> = {
   safety: { en: "How Babillard handles reports, harmful content, and meeting safely.", fr: "Comment Babillard traite les signalements, les contenus préjudiciables et la sécurité des rencontres." },
 };
 
-function legalPage(pageName: LegalPage, language: Language) {
+function legalPage(pageName: LegalPage, language: Language, provider: AiProvider | null) {
   const other: Language = language === "en" ? "fr" : "en";
-  const text = LEGAL_TEXT[pageName][language];
+  const text = legalText(pageName, language, provider);
   const title = text.split("\n")[0]!.slice(2);
   return page(title, html`${legalTabs(pageName, language)}${raw(renderLegal(text))}`, language, { alternate: LEGAL_PATHS[pageName][other], path: LEGAL_PATHS[pageName][language], description: LEGAL_DESCRIPTIONS[pageName][language] });
 }
@@ -263,7 +264,7 @@ publicRoutes.get("/avatars/:key", async (c) => {
 
 for (const pageName of Object.keys(LEGAL_PATHS) as LegalPage[]) {
   for (const language of ["en", "fr"] as const) {
-    publicRoutes.get(LEGAL_PATHS[pageName][language], (c) => c.html(legalPage(pageName, language)));
+    publicRoutes.get(LEGAL_PATHS[pageName][language], (c) => c.html(legalPage(pageName, language, aiProvider(c.env))));
   }
 }
 

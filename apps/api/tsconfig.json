@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "lib": ["ES2022"], "types": [] },
-  "include": ["src", "worker-configuration.d.ts"]
+  "include": ["src", "test/fake-ai", "test/ai.test.ts", "worker-configuration.d.ts"]
 }

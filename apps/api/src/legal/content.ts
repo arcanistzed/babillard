@@ -1,6 +1,8 @@
 // The published text of the policy, terms, and safety page. This file is the source of truth: edit it here,
 // and bump LEGAL_VERSION if people need to agree again.
 
+import type { AiProvider } from "../lib/ai";
+
 export type LegalPage = "privacy" | "terms" | "safety";
 export type Language = "en" | "fr";
 
@@ -10,9 +12,24 @@ export const LEGAL_PATHS: Record<LegalPage, Record<Language, string>> = {
   safety: { en: "/safety", fr: "/securite" },
 };
 
+/** Who receives suggested topics for drafting help. The policy shows the entry for the provider AI_PROVIDER names. */
+const AI_ENTRY: Record<AiProvider, Record<Language, string>> = {
+  "workers-ai": {
+    en: "- Cloudflare also runs the AI model that helps with topics people suggest. When you ask for clearer wording, the model receives the topic's text and whether it's a question. When a moderator asks for a draft of the French version and where the topic should appear, it also receives the topic's fields and the name of the suggester's city and province. It never receives messages, names, or contact details, and Cloudflare doesn't use this text to train AI models.",
+    fr: "- Cloudflare fait aussi fonctionner le modèle d'IA qui aide pour les sujets proposés. Quand vous demandez une formulation plus claire, le modèle reçoit le texte du sujet et le fait qu'il s'agit ou non d'une question. Quand l'équipe de modération demande une ébauche de la version française et de l'endroit où le sujet devrait paraître, il reçoit aussi les domaines du sujet et le nom de la ville et de la province de la personne qui l'a proposé. Il ne reçoit jamais de messages, de noms ni de coordonnées, et Cloudflare n'utilise pas ce texte pour entraîner des modèles d'IA.",
+  },
+  anthropic: {
+    en: "- Anthropic helps with topics people suggest. When you ask for clearer wording, it receives the topic's text and whether it's a question. When a moderator asks for a draft of the French version and where the topic should appear, it also receives the topic's fields and the name of the suggester's city and province. It never receives messages, names, or contact details, and it doesn't use this text to train its models.",
+    fr: "- Anthropic aide pour les sujets proposés. Quand vous demandez une formulation plus claire, elle reçoit le texte du sujet et le fait qu'il s'agit ou non d'une question. Quand l'équipe de modération demande une ébauche de la version française et de l'endroit où le sujet devrait paraître, elle reçoit aussi les domaines du sujet et le nom de la ville et de la province de la personne qui l'a proposé. Elle ne reçoit jamais de messages, de noms ni de coordonnées, et n'utilise pas ce texte pour entraîner ses modèles.",
+  },
+};
+
+/** Marks where that entry goes. */
+const AI = "{{AI}}";
+
 const privacyEn = `# Privacy policy
 
-Last updated: November 29, 2026
+Last updated: December 29, 2026
 
 Babillard helps people find others nearby who want to talk about the same topics, then meet in person. In this policy, "we" means the operator of Babillard, named in our Terms of use. We're based in Canada. Our privacy officer is responsible for how we handle your information. Questions and requests go to privacy@babillard.app.
 
@@ -79,7 +96,7 @@ We use these companies to run the service, and only for that purpose:
 - Cloudflare hosts the app, the database, encrypted messages, and photos, and counts visits to the website.
 - Amazon Web Services sends sign-in and moderation emails, so it handles your email address.
 - Expo, Google, and Apple deliver push notifications, so they handle your device token and the notification text, which says who wrote to you but not what they said.
-- Anthropic helps with topics people suggest. When you ask for clearer wording, it receives the topic's text and whether it's a question. When a moderator asks for a draft of the French version and where the topic should appear, it also receives the topic's fields and the name of the suggester's city and province. It never receives messages, names, or contact details, and it doesn't use this text to train its models.
+${AI}
 
 These companies may process information outside Canada, including in the United States, where other laws apply. We also disclose information if the law requires it, or if we believe it's needed to protect someone from serious harm. If Babillard moves to a company or a new owner, your information moves with it under this policy, and we'll tell you.
 
@@ -217,7 +234,7 @@ Safety concerns, including anything involving a child: safety@babillard.app. Hel
 
 const privacyFr = `# Politique de confidentialité
 
-Dernière mise à jour: 29 novembre 2026
+Dernière mise à jour: 29 décembre 2026
 
 Babillard aide les gens à trouver des personnes près de chez eux qui veulent parler des mêmes sujets, puis à se rencontrer en personne. Dans cette politique, « nous » désigne l'exploitant de Babillard, nommé dans nos Conditions d'utilisation. Nous sommes établis au Canada. Notre responsable de la protection des renseignements personnels répond de la façon dont nous traitons vos renseignements. Adressez vos questions et demandes à privacy@babillard.app.
 
@@ -284,7 +301,7 @@ Nous faisons appel à ces entreprises pour faire fonctionner le service, et seul
 - Cloudflare héberge l'application, la base de données, les messages chiffrés et les photos, et compte les visites du site.
 - Amazon Web Services envoie les courriels de connexion et de modération, et traite donc votre adresse courriel.
 - Expo, Google et Apple livrent les notifications, et traitent donc le jeton de votre appareil et le texte de la notification, qui indique qui vous a écrit mais pas ce qui a été écrit.
-- Anthropic aide pour les sujets proposés. Quand vous demandez une formulation plus claire, elle reçoit le texte du sujet et le fait qu'il s'agit ou non d'une question. Quand l'équipe de modération demande une ébauche de la version française et de l'endroit où le sujet devrait paraître, elle reçoit aussi les domaines du sujet et le nom de la ville et de la province de la personne qui l'a proposé. Elle ne reçoit jamais de messages, de noms ni de coordonnées, et n'utilise pas ce texte pour entraîner ses modèles.
+${AI}
 
 Ces entreprises peuvent traiter des renseignements à l'extérieur du Canada, y compris aux États-Unis, où d'autres lois s'appliquent. Nous communiquons aussi des renseignements si la loi l'exige, ou si nous croyons que c'est nécessaire pour protéger quelqu'un d'un préjudice grave. Si Babillard passe à une société ou à un nouveau propriétaire, vos renseignements suivent sous cette politique, et nous vous en informerons.
 
@@ -420,8 +437,13 @@ Nous ne faisons pas de vérification des antécédents. Rencontrez-vous dans un 
 
 Préoccupations de sécurité, y compris tout ce qui concerne un enfant: safety@babillard.app. Au Canada, de l'aide en cas de crise est offerte au 9-8-8, par appel ou texto. Pour signaler l'exploitation d'un enfant, rendez-vous sur Cyberaide.ca.`;
 
-export const LEGAL_TEXT: Record<LegalPage, Record<Language, string>> = {
+const LEGAL_TEXT: Record<LegalPage, Record<Language, string>> = {
   privacy: { en: privacyEn, fr: privacyFr },
   terms: { en: termsEn, fr: termsFr },
   safety: { en: safetyEn, fr: safetyFr },
 };
+
+/** A page's text, naming only the AI provider in use. With none, the policy leaves that entry out. */
+export function legalText(page: LegalPage, language: Language, provider: AiProvider | null): string {
+  return LEGAL_TEXT[page][language].replace(`${AI}\n`, provider ? `${AI_ENTRY[provider][language]}\n` : "");
+}

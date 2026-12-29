@@ -51,6 +51,8 @@ With that running, add 30 sample people from another terminal. It prints emails 
 pnpm --filter @babillard/api seed:dev
 ```
 
+AI wording help doesn't answer in this setup, because `--local` keeps the server off your Cloudflare account. To try it, sign in with `npx wrangler login`, then run `npx wrangler dev --test-scheduled` in `apps/api`. Those requests use the account's real daily allowance.
+
 To start over, stop the server and delete `apps/api/.wrangler/state`. Deleting only the database leaves the Durable Objects behind, still holding conversations and cohorts that no longer exist.
 
 Then run the app, either way:
@@ -228,6 +230,20 @@ When topics or cities change, run `pnpm --filter @babillard/api seed:sql`, then 
 cd apps/api && npx wrangler d1 execute babillard --remote --file seed/seed.sql
 ```
 
+### Switch the AI provider
+
+`AI_PROVIDER` in `apps/api/wrangler.jsonc` is `workers-ai`, `anthropic`, or empty to turn wording help off.
+
+- **`workers-ai`** runs `WORKERS_AI_MODEL` on this Cloudflare account. A wording request costs about 5 neurons and a moderator's draft about 11, out of 10,000 free per day for the whole account. On the Workers Free plan, requests past that fail until midnight UTC. On Workers Paid, Cloudflare bills them, so check this setting before upgrading.
+- **`anthropic`** runs `ANTHROPIC_MODEL` and bills every request. It needs `npx wrangler secret put ANTHROPIC_API_KEY`, which deploys right away but changes nothing until the setting does.
+
+To switch:
+
+1. Change `AI_PROVIDER`. The privacy policy follows it and names only the provider in use, in both languages.
+2. Change both "Last updated" dates on the privacy policy in `apps/api/src/legal/content.ts`.
+3. If you're switching to `anthropic`, raise `LEGAL_VERSION` in `packages/shared/src/constants.ts` so people agree again, because a company the policy didn't name starts receiving their topics. Switching to `workers-ai` doesn't need it, since Cloudflare already hosts everything.
+4. Deploy, so the setting and the policy change together.
+
 ### Setting it up from nothing
 
 1. **Create the resources.** Put the printed database ID in `wrangler.jsonc`.
@@ -240,7 +256,7 @@ cd apps/api && npx wrangler d1 execute babillard --remote --file seed/seed.sql
    npx wrangler r2 bucket create babillard
    ```
 
-2. **Set the secrets.** `AUTH_SECRET` is a long random value, and `ADMIN_EMAIL` receives report alerts. `ANTHROPIC_API_KEY` is optional and turns on wording help for topics.
+2. **Set the secrets.** `AUTH_SECRET` is a long random value, and `ADMIN_EMAIL` receives report alerts. AI wording help needs no secret unless you [switch it to Claude](#switch-the-ai-provider).
 
    ```bash
    npx wrangler secret put AUTH_SECRET
@@ -248,10 +264,6 @@ cd apps/api && npx wrangler d1 execute babillard --remote --file seed/seed.sql
 
    ```bash
    npx wrangler secret put ADMIN_EMAIL
-   ```
-
-   ```bash
-   npx wrangler secret put ANTHROPIC_API_KEY
    ```
 
 3. **Set up sign-in email with Amazon SES.** Verify a domain in a region with production access. Set `EMAIL_FROM` to an address on that domain and `SES_REGION` to that region. Create an IAM user that can only call `ses:SendEmail` from that address, and store its keys as secrets.
@@ -278,7 +290,7 @@ cd apps/api && npx wrangler d1 execute babillard --remote --file seed/seed.sql
 - **Location stays on the phone.** The location button finds the nearest city on the device and sends only that city.
 - **Moving city carries your picks.** Your right-swiped topics join the cohorts in the new city, so you can land in a group there. Existing chats stay open.
 - **Topics have a place.** A topic's `place` is empty for everywhere, a country code (`CA`), a province (`CA:Ontario`), or a city ID (`ottawa-08-ca`). Only people inside it see the topic. Suggested topics start in the suggester's city, and a moderator can widen the place when approving. The seeded questions lean toward Ottawa, Ontario, and Canada, where the app starts.
-- **AI only helps with topic wording.** With `ANTHROPIC_API_KEY` set, someone suggesting a topic can ask for clearer wording, and moderators get a "Draft with AI" link that fills in tidier English, French, openers, and a recommended place. Only the topic's text goes to Anthropic, never messages or anything about a person. `ANTHROPIC_MODEL` picks the model.
+- **AI only helps with topic wording.** Someone suggesting a topic can ask for clearer wording, and moderators get a "Draft with AI" link that fills in tidier English, French, openers, and a recommended place. The model sees only the topic, plus the suggester's city and province for a moderator's draft, never messages or names. `AI_PROVIDER` picks who answers: Cloudflare Workers AI by default, or Claude. If that provider fails, people see "Wording help isn't available right now." The server never tries the other one, so a leftover `ANTHROPIC_API_KEY` costs nothing.
 - **Newcomers share an opening deck.** Until someone has swiped 20 topics, their deck leads with 14 broad starter topics (`starter` in `seed/topics.json`). The first people in a city then overlap within minutes instead of scattering across 273 topics.
 - **Stance never decides who meets whom.** People gather around topics. A question's stance only adds variety to a group, so it isn't unanimous when someone with another view is waiting.
 - **"Open to dating" is private unless mutual.** Every response that shows someone's chips goes through `visibleLookingFor`.

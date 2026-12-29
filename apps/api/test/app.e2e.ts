@@ -15,6 +15,7 @@ const PORT_OFFSET = Number(process.env.E2E_PORT_OFFSET ?? 0);
 const BASE = `http://localhost:${8799 + PORT_OFFSET}`;
 const PROD = `http://localhost:${8798 + PORT_OFFSET}`;
 const DEV_DB = ".wrangler/e2e/dev";
+const PROD_DB = ".wrangler/e2e/prod";
 
 let counter = 0;
 async function person(cityId: string, overrides: Partial<PersonSeed> = {}): Promise<Client & { email: string }> {
@@ -49,6 +50,12 @@ function sesRequests(to: string): SesRequest[] {
     .filter(Boolean)
     .map((line) => JSON.parse(line) as SesRequest)
     .filter((request) => request.body.Destination.ToAddresses.includes(to));
+}
+
+/** The topic titles the fake Anthropic server was sent. */
+function anthropicTitles(): string[] {
+  const file = readFileSync(join(apiDir, ".wrangler/e2e/anthropic.jsonl"), { encoding: "utf8", flag: "a+" });
+  return file.split("\n").filter(Boolean).map((line) => JSON.parse(line).title);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -86,8 +93,8 @@ async function evidenceNear(reporter: Client, conversationId: string, messageId:
   return nearby.filter((message) => message.contentKey).map((message) => ({ messageId: message.id, contentKey: message.contentKey }));
 }
 
-function d1(command: string): void {
-  execFileSync(join(apiDir, "../../node_modules/.bin/wrangler"), ["d1", "execute", "babillard", "--local", "--persist-to", DEV_DB, "--command", command], {
+function d1(command: string, database = DEV_DB): void {
+  execFileSync(join(apiDir, "../../node_modules/.bin/wrangler"), ["d1", "execute", "babillard", "--local", "--persist-to", database, "--command", command], {
     cwd: apiDir,
     stdio: "pipe",
     env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
@@ -2639,6 +2646,26 @@ describe("submitted topics", () => {
     const suggestion = await client.post("/deck/topics/wording", { kind: "question", title: "jury duty pay??", blurb: "" });
     expect(suggestion).toEqual({ title: "Clearer: jury duty pay??", blurb: "A tidier line." });
     expect(await status(client.post("/deck/topics/wording", { kind: "question", title: "fail-ai please", blurb: "" }))).toBe(503);
+    expect(await status(client.post("/deck/topics/wording", { kind: "question", title: "bad-ai please", blurb: "" }))).toBe(503);
+    // An Anthropic key is set on this server too. Workers AI is selected, so nothing may reach Anthropic, not even after a failure.
+    expect(anthropicTitles().filter((title) => ["jury duty pay??", "fail-ai please", "bad-ai please"].includes(title))).toEqual([]);
+  });
+
+  it("asks Claude instead when Anthropic is the selected provider, with no fallback", async () => {
+    const now = Date.now();
+    const token = randomBytes(16).toString("hex");
+    d1(
+      `INSERT INTO users (id, email, dob, city_id, status, onboarded_at, terms_version, terms_accepted_at, last_active_at, created_at) VALUES ('claude_user', 'claude@example.test', '1995-01-01', 'toronto', 'active', ${now}, '${LEGAL_VERSION}', ${now}, ${now}, ${now}); ` +
+        `INSERT INTO profiles (user_id, display_name, role, fields, looking_for) VALUES ('claude_user', 'Claude tester', 'grad', '["law"]', '["learning"]'); ` +
+        `INSERT INTO sessions (id, user_id, expires_at) VALUES ('${createHash("sha256").update(token).digest("hex")}', 'claude_user', ${now + 86_400_000})`,
+      PROD_DB,
+    );
+    const ask = (title: string) => fetch(`${PROD}/deck/topics/wording`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ kind: "question", title, blurb: "" }) });
+    expect(await (await ask("condo fees??")).json()).toEqual({ title: "Claude: condo fees??", blurb: "A tidier line." });
+    expect((await ask("fail-ai condo")).status).toBe(503);
+    expect(anthropicTitles()).toContain("condo fees??");
+    expect(readFileSync(join(apiDir, ".wrangler/e2e/prod.log"), "utf8")).not.toContain("fake_ai_asked");
+    expect(readFileSync(join(apiDir, ".wrangler/e2e/dev.log"), "utf8")).toContain("fake_ai_asked");
   });
 
   it("drafts French and a place for the moderator, and approval widens the topic", async () => {
@@ -3028,6 +3055,18 @@ describe("policy pages", () => {
     expect(page).toContain('aria-current="page"');
     expect(page).toContain('href="/confidentialite"');
     expect(page).toContain('font-family: "Bricolage"');
+  });
+
+  it("names only the AI provider in use", async () => {
+    for (const path of ["/privacy", "/confidentialite"]) {
+      const workersAi = await (await fetch(`${BASE}${path}`)).text();
+      const claude = await (await fetch(`${PROD}${path}`)).text();
+      expect(workersAi).toMatch(/AI model that helps with topics|modèle d.+IA qui aide/);
+      expect(workersAi).not.toContain("Anthropic");
+      expect(claude).toContain("Anthropic");
+      expect(claude).not.toMatch(/AI model that helps with topics|modèle d.+IA qui aide/);
+      expect(workersAi + claude).not.toContain("{{");
+    }
   });
 });
 
