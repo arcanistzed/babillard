@@ -33,12 +33,15 @@ export async function withoutBlocksWith(db: Db, actorId: string, userIds: string
   return userIds.filter((id) => !hidden.has(id));
 }
 
+/** Every block between two of these people. */
 export async function blocksBetween(db: Db, userIds: string[]): Promise<BlockPair[]> {
   if (userIds.length < 2) return [];
+  // The list goes in as one JSON value. D1 allows 100 bound values per query, and a value per person, twice, passes that at 51 people.
+  const among = sql`(select value from json_each(${JSON.stringify(userIds)}))`;
   const rows = await db
     .select()
     .from(schema.blocks)
-    .where(and(inArray(schema.blocks.blockerId, userIds), inArray(schema.blocks.blockedId, userIds)));
+    .where(and(inArray(schema.blocks.blockerId, among), inArray(schema.blocks.blockedId, among)));
   return rows.map((row) => [row.blockerId, row.blockedId] as const);
 }
 

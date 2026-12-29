@@ -112,6 +112,23 @@ function d1Rows<T = Record<string, unknown>>(command: string): T[] {
   return results.at(-1)?.results ?? [];
 }
 
+/**
+ * People in Denver who have all blocked each other, so they wait for a topic without forming groups of their own.
+ * Written straight to the database, since signing up this many through the API takes too long.
+ */
+function blockedCrowd(prefix: string, size: number): { id: string; token: string }[] {
+  const crowd = Array.from({ length: size }, (_, i) => ({ id: `${prefix}${i}`, token: `${prefix}-token-${i}-${randomBytes(8).toString("hex")}` }));
+  const now = Date.now();
+  const values = (row: (p: { id: string; token: string }) => string) => crowd.map(row).join(", ");
+  d1(
+    `INSERT INTO users (id, email, dob, city_id, status, onboarded_at, terms_version, terms_accepted_at, last_active_at, created_at) VALUES ${values((p) => `('${p.id}', '${p.id}@example.test', '1995-01-01', 'denver-co-us', 'active', ${now}, '${LEGAL_VERSION}', ${now}, ${now}, ${now})`)}; ` +
+      `INSERT INTO profiles (user_id, display_name, role, fields, looking_for) VALUES ${values((p) => `('${p.id}', 'Crowd', 'grad', '["economics"]', '["learning"]')`)}; ` +
+      `INSERT INTO sessions (id, user_id, expires_at) VALUES ${values((p) => `('${createHash("sha256").update(p.token).digest("hex")}', '${p.id}', ${now + 86_400_000})`)}; ` +
+      `INSERT INTO blocks (blocker_id, blocked_id, created_at) SELECT a.id, b.id, ${now} FROM users a JOIN users b ON a.id < b.id WHERE a.id LIKE '${prefix}%' AND b.id LIKE '${prefix}%'`,
+  );
+  return crowd;
+}
+
 /** Counts rows in the dev Worker's database, for state no endpoint shows. */
 function devDbCount(query: string, ...args: string[]): number {
   const dir = join(apiDir, DEV_DB, "v3/d1/miniflare-D1DatabaseObject");
@@ -1030,19 +1047,24 @@ describe("automatic groups", () => {
     expect((await people[8]!.get(`/conversations/${secondGroup}`)).members).toHaveLength(4);
   });
 
+  it("forms a group when more than 50 people are waiting", async () => {
+    const topicId = "existentialism";
+    const waiting = blockedCrowd("queue_u", 55);
+    const joined = await Promise.all(waiting.map((p) => fetch(`${BASE}/deck/topics/${topicId}/swipe`, { method: "POST", headers: { authorization: `Bearer ${p.token}`, "content-type": "application/json" }, body: JSON.stringify({ direction: "right" }) })));
+    expect(joined.every((response) => response.status === 200)).toBe(true);
+
+    // Two newcomers nobody has blocked can join any one person from the crowd.
+    const [first, second] = await Promise.all([person("denver-co-us"), person("denver-co-us")]);
+    expect((await first.post(`/deck/topics/${topicId}/swipe`, { direction: "right" })).groupConversationId).toBeNull();
+    const { groupConversationId } = await second.post(`/deck/topics/${topicId}/swipe`, { direction: "right" });
+    expect(groupConversationId).toBeTruthy();
+    const { members } = await second.get(`/conversations/${groupConversationId}`);
+    expect(members).toHaveLength(3);
+  }, 120_000);
+
   it("forms a group behind more than a page of banned people at the front of the waiting list", async () => {
     const topicId = "bilingualism-and-the-brain";
-    const crowd = Array.from({ length: 92 }, (_, i) => ({ id: `crowd_u${i}`, token: `crowd-token-${i}-${randomBytes(8).toString("hex")}` }));
-    const now = Date.now();
-    const values = (rows: string[]) => rows.join(", ");
-    // Written straight to the database, since signing up 92 people through the API takes too long.
-    d1(
-      `INSERT INTO users (id, email, dob, city_id, status, onboarded_at, terms_version, terms_accepted_at, last_active_at, created_at) VALUES ${values(crowd.map((p) => `('${p.id}', '${p.id}@example.test', '1995-01-01', 'denver-co-us', 'active', ${now}, '${LEGAL_VERSION}', ${now}, ${now}, ${now})`))}; ` +
-        `INSERT INTO profiles (user_id, display_name, role, fields, looking_for) VALUES ${values(crowd.map((p) => `('${p.id}', 'Crowd', 'grad', '["economics"]', '["learning"]')`))}; ` +
-        `INSERT INTO sessions (id, user_id, expires_at) VALUES ${values(crowd.map((p) => `('${createHash("sha256").update(p.token).digest("hex")}', '${p.id}', ${now + 86_400_000})`))}; ` +
-        // Everyone in the crowd blocks everyone else in it, so they wait without forming groups of their own.
-        `INSERT INTO blocks (blocker_id, blocked_id, created_at) SELECT a.id, b.id, ${now} FROM users a JOIN users b ON a.id < b.id WHERE a.id LIKE 'crowd_u%' AND b.id LIKE 'crowd_u%'`,
-    );
+    const crowd = blockedCrowd("crowd_u", 92);
     for (const p of crowd) {
       const response = await fetch(`${BASE}/deck/topics/${topicId}/swipe`, { method: "POST", headers: { authorization: `Bearer ${p.token}`, "content-type": "application/json" }, body: JSON.stringify({ direction: "right" }) });
       expect(response.status).toBe(200);
