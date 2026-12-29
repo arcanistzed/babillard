@@ -235,7 +235,7 @@ cd apps/api && npx wrangler d1 execute babillard --remote --file seed/seed.sql
 `AI_PROVIDER` in `apps/api/wrangler.jsonc` is `workers-ai`, `anthropic`, or empty to turn wording help off.
 
 - **`workers-ai`** runs `WORKERS_AI_MODEL` on this Cloudflare account. A wording request costs about 5 neurons and a moderator's draft about 11, out of 10,000 free per day for the whole account. On the Workers Free plan, requests past that fail until midnight UTC. On Workers Paid, Cloudflare bills them, so check this setting before upgrading.
-- **`anthropic`** runs `ANTHROPIC_MODEL` and bills every request. It needs `npx wrangler secret put ANTHROPIC_API_KEY`, which deploys right away but changes nothing until the setting does.
+- **`anthropic`** runs `ANTHROPIC_MODEL` and bills every request. It needs `npx wrangler secret put ANTHROPIC_API_KEY`, which deploys right away but changes nothing until the setting does. Claude Opus 5.6 needs Anthropic's standard 30-day data retention, so a key from an organization set to keep nothing gets an error.
 
 To switch:
 

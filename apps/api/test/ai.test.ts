@@ -65,6 +65,36 @@ describe.each([
   });
 });
 
+/** Has Claude reply with this text and stop reason, and returns the request it was sent. */
+function claudeReplies(text: string, stopReason: string) {
+  const { env, asked } = setup("anthropic", "");
+  const sent = vi.fn<typeof fetch>(async () =>
+    Response.json({ id: "msg", type: "message", role: "assistant", model: "m", content: text ? [{ type: "text", text }] : [], stop_reason: stopReason, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }),
+  );
+  vi.stubGlobal("fetch", sent);
+  return { env, asked, sent };
+}
+
+it("asks Claude for low effort, a schema, and a fallback model if it declines", async () => {
+  const { env, sent } = claudeReplies(JSON.stringify({ title: "A", blurb: "B" }), "end_turn");
+  expect(await suggestWording(env, wording)).toEqual({ title: "A", blurb: "B" });
+  const init = sent.mock.calls[0]![1]!;
+  expect(new Headers(init.headers).get("anthropic-beta")).toContain("server-side-fallback-2026-07-01");
+  expect(JSON.parse(init.body as string)).toMatchObject({ model: "claude-test", fallbacks: "default", output_config: { effort: "low", format: { type: "json_schema" } } });
+});
+
+it.each([
+  ["schema_enforcement_failed", '{"title": "Should sch'],
+  ["schema_enforcement_failed", ""],
+  ["schema_enforcement_failed", JSON.stringify({ title: "A", blurb: "B" })],
+  ["refusal", ""],
+])("gives up when Claude stops with %s and %j, without asking again", async (stopReason, text) => {
+  const { env, asked, sent } = claudeReplies(text, stopReason);
+  expect(await suggestWording(env, wording)).toBeNull();
+  expect(sent).toHaveBeenCalledTimes(1);
+  expect(asked["workers-ai"]).not.toHaveBeenCalled();
+});
+
 it("asks nobody when no provider is selected, the name is unknown, or Anthropic has no key", async () => {
   for (const { env, asked } of [setup("", {}), setup("claude", {}), setup("anthropic", {}, { ANTHROPIC_API_KEY: "" })]) {
     expect(await suggestWording(env, wording)).toBeNull();

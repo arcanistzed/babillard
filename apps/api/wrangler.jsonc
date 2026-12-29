@@ -50,7 +50,7 @@
     // Paid, they're billed.
     "WORKERS_AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     // Only used when AI_PROVIDER is "anthropic", with the ANTHROPIC_API_KEY secret. Every request is billed.
-    "ANTHROPIC_MODEL": "claude-opus-5-5",
+    "ANTHROPIC_MODEL": "claude-opus-5-6",
     "ANTHROPIC_BASE_URL": "",
     // The newest Android version on babillard.app, and the oldest one the API still works with.
     // The release script (apps/mobile/scripts/release-android.ts) raises LATEST, so older
