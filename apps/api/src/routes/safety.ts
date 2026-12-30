@@ -2,7 +2,7 @@ import { openWithContentKey, orderedPair, reportSchema, type BlockResult, type R
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
-import { getDb, schema } from "../db";
+import { anyLength, getDb, schema } from "../db";
 import { releaseUnblockedTombstones } from "../lib/blocks";
 import { purgeChats } from "../lib/chatRooms";
 import { requestLanguage } from "../lib/language";
@@ -130,7 +130,7 @@ safety.get("/blocks", async (c) => {
   const profiles = await db
     .select({ id: schema.profiles.userId, displayName: schema.profiles.displayName })
     .from(schema.profiles)
-    .where(inArray(schema.profiles.userId, rows.map((row) => row.id)));
+    .where(inArray(schema.profiles.userId, anyLength(rows.map((row) => row.id))));
   return c.json(profiles);
 });
 

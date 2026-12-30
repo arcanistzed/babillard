@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { getDb, schema } from "../db";
+import { anyLength, getDb, schema } from "../db";
 import { blockedEmailTombstone, deletedEmail, releaseUnblockedTombstones } from "./blocks";
 import { emptyGroups, purgeChats } from "./chatRooms";
 import { cohortsHolding, forgetInCohorts } from "./cohorts";
@@ -60,7 +60,7 @@ export async function deleteAccount(env: Env, id: string): Promise<void> {
       .set({ status: "deleted", email: keptEmail, dob: null, institutionDomain: null, verifiedInstitution: false, cityId: null, campusId: null })
       .where(eq(schema.users.id, id)),
     ...(conversationIds.length
-      ? [db.update(schema.conversations).set({ lastMessagePreview: null, lastMessagePreviewFr: null, lastMessageEnvelope: null, lastMessageSenderId: null }).where(and(inArray(schema.conversations.id, conversationIds), previewNamesDeletedUser))]
+      ? [db.update(schema.conversations).set({ lastMessagePreview: null, lastMessagePreviewFr: null, lastMessageEnvelope: null, lastMessageSenderId: null }).where(and(inArray(schema.conversations.id, anyLength(conversationIds)), previewNamesDeletedUser))]
       : []),
   ]);
   // Accounts this person blocked may have been deleted too, and may now be blocked by nobody.

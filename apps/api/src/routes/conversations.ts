@@ -3,7 +3,7 @@ import { localizeTopic, requestLanguage } from "../lib/language";
 import { and, desc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { getDb, schema, type Db } from "../db";
+import { anyLength, getDb, schema, type Db } from "../db";
 import { blockedWith, blockedWithAmong, blocksBetween } from "../lib/blocks";
 import { emptyGroups, purgeChats } from "../lib/chatRooms";
 import { requeueAfterLeaving, savedStanceSpread } from "../lib/cohorts";
@@ -50,7 +50,7 @@ conversations.get("/", async (c) => {
     .orderBy(desc(sql`coalesce(${schema.conversations.lastMessageAt}, ${schema.conversations.createdAt})`));
   if (rows.length === 0) return c.json([]);
 
-  const ids = rows.map((row) => row.conversation.id);
+  const ids = anyLength(rows.map((row) => row.conversation.id));
   const now = Date.now();
   const [everyone, meetups, myBlocks, ended] = await Promise.all([
     db

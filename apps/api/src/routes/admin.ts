@@ -7,7 +7,7 @@ import { html, raw } from "hono/html";
 import { contextStorage, getContext } from "hono/context-storage";
 import { createMiddleware } from "hono/factory";
 import { verifyWithJwks } from "hono/utils/jwt/jwt";
-import { getDb, schema } from "../db";
+import { anyLength, getDb, schema } from "../db";
 import { isDevMode } from "../lib/config";
 import { fail } from "../lib/http";
 import { avatarUrl } from "../lib/config";
@@ -200,7 +200,7 @@ type Db = ReturnType<typeof getDb>;
 
 async function namesOf(db: Db, ids: string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
-  const rows = await db.select({ id: schema.profiles.userId, name: schema.profiles.displayName }).from(schema.profiles).where(inArray(schema.profiles.userId, ids));
+  const rows = await db.select({ id: schema.profiles.userId, name: schema.profiles.displayName }).from(schema.profiles).where(inArray(schema.profiles.userId, anyLength(ids)));
   return new Map(rows.map((row) => [row.id, row.name]));
 }
 
@@ -212,12 +212,12 @@ async function reportCounts(db: Db, userIds: string[]) {
     db
       .select({ id: schema.reports.targetUserId, count: sql<number>`count(*)`, actioned: sql<number>`sum(${schema.reports.action} IN ('warned', 'banned'))` })
       .from(schema.reports)
-      .where(inArray(schema.reports.targetUserId, userIds))
+      .where(inArray(schema.reports.targetUserId, anyLength(userIds)))
       .groupBy(schema.reports.targetUserId),
     db
       .select({ id: schema.reports.reporterId, count: sql<number>`count(*)` })
       .from(schema.reports)
-      .where(inArray(schema.reports.reporterId, userIds))
+      .where(inArray(schema.reports.reporterId, anyLength(userIds)))
       .groupBy(schema.reports.reporterId),
   ]);
   for (const row of received) Object.assign(counts.get(row.id)!, { received: row.count, actioned: row.actioned ?? 0 });
@@ -241,7 +241,7 @@ admin.get("/reports", async (c) => {
   const [names, counts, statuses] = await Promise.all([
     namesOf(db, [...new Set([...people, ...senders])]),
     reportCounts(db, people),
-    people.length ? db.select({ id: schema.users.id, status: schema.users.status }).from(schema.users).where(inArray(schema.users.id, people)) : [],
+    people.length ? db.select({ id: schema.users.id, status: schema.users.status }).from(schema.users).where(inArray(schema.users.id, anyLength(people))) : [],
   ]);
   const statusOf = new Map(statuses.map((row) => [row.id, row.status]));
 

@@ -1,6 +1,6 @@
 import type { BlockPair } from "@babillard/shared";
 import { and, eq, inArray, ne, notExists, or, sql } from "drizzle-orm";
-import { schema, type Db } from "../db";
+import { anyLength, schema, type Db } from "../db";
 import { hmacHex } from "./tokens";
 
 /** Everyone with a block in either direction with this user. */
@@ -36,8 +36,7 @@ export async function withoutBlocksWith(db: Db, actorId: string, userIds: string
 /** Every block between two of these people. */
 export async function blocksBetween(db: Db, userIds: string[]): Promise<BlockPair[]> {
   if (userIds.length < 2) return [];
-  // The list goes in as one JSON value. D1 allows 100 bound values per query, and a value per person, twice, passes that at 51 people.
-  const among = sql`(select value from json_each(${JSON.stringify(userIds)}))`;
+  const among = anyLength(userIds);
   const rows = await db
     .select()
     .from(schema.blocks)
@@ -67,7 +66,7 @@ export async function releaseUnblockedTombstones(db: Db, ids: string[]): Promise
     .set({ email: sql`'deleted-' || ${schema.users.id} || '@deleted.invalid'` })
     .where(
       and(
-        inArray(schema.users.id, ids),
+        inArray(schema.users.id, anyLength(ids)),
         eq(schema.users.status, "deleted"),
         sql`${schema.users.email} LIKE 'blocked-%'`,
         notExists(db.select({ one: sql`1` }).from(schema.blocks).where(eq(schema.blocks.blockedId, schema.users.id))),

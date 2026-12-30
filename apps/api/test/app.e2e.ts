@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LEGAL_VERSION, NEWCOMER_SWIPES, ageOn } from "@babillard/shared";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { ApiError, Client, createPerson, type PersonSeed } from "../scripts/api-client.ts";
 import { canLinkInEmail, loginEmailContent } from "../src/lib/loginEmailContent.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -3184,6 +3184,76 @@ describe("the app's API client", () => {
 
 const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
 const metrics = async (query = "") => (await fetch(`${BASE}/admin/metrics.json${query}`)).json();
+
+// D1 refuses a query with more than 100 bound values, so a list bound one value per row works until it's long.
+describe("lists of more than 100", () => {
+  const SIZE = 110;
+  let busy: Client;
+  let friend: Client;
+
+  beforeAll(async () => {
+    [busy, friend] = await Promise.all([person("denver-co-us", { displayName: "Busy Person" }), person("denver-co-us")]);
+    const now = Date.now();
+    const people = `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${SIZE - 1})`;
+    // Someone in 110 group chats, each with a different person they've blocked. The first chat also has a friend in it.
+    d1(
+      [
+        `INSERT INTO users (id, email, city_id, status, onboarded_at, last_active_at, created_at) ${people} SELECT 'many_u' || i, 'many_u' || i || '@example.test', 'denver-co-us', 'active', ${now}, ${now}, ${now} FROM n`,
+        `INSERT INTO profiles (user_id, display_name, role, fields, looking_for) ${people} SELECT 'many_u' || i, 'Many ' || i || '.', 'grad', '[]', '[]' FROM n`,
+        `INSERT INTO conversations (id, kind, topic_id, locality_id, created_at) ${people} SELECT 'many_c' || i, 'group', 'existentialism', 'denver-co-us', ${now} + i FROM n`,
+        `INSERT INTO conversation_members (conversation_id, user_id, joined_at) ${people} SELECT 'many_c' || i, 'many_u' || i, ${now} FROM n`,
+        `INSERT INTO conversation_members (conversation_id, user_id, joined_at) ${people} SELECT 'many_c' || i, '${busy.id}', ${now} FROM n`,
+        `INSERT INTO conversation_members (conversation_id, user_id, joined_at) VALUES ('many_c0', '${friend.id}', ${now})`,
+        `INSERT INTO blocks (blocker_id, blocked_id, created_at) ${people} SELECT '${busy.id}', 'many_u' || i, ${now} FROM n`,
+      ].join("; "),
+    );
+  });
+
+  it("updates the inbox when someone with that many blocks proposes a meetup", async () => {
+    const startsAt = Date.now() + 3_600_000;
+    await busy.post("/meetups?conversationId=many_c0", { startsAt, endsAt: startsAt + 3_600_000, venueKind: "cafe" });
+    const item = await waitFor(() => friend.get("/conversations").then((rows: any[]) => rows.find((row) => row.id === "many_c0")), (row: any) => row.unreadCount > 0, "the notice in the inbox");
+    expect(item.lastMessagePreview).toContain("Busy Person proposed");
+  });
+
+  it("lists that many chats, with who's in them and their next meetup", async () => {
+    d1("UPDATE meetups SET state = 'confirmed' WHERE conversation_id = 'many_c0'");
+    const chats: any[] = await busy.get("/conversations");
+    expect(chats).toHaveLength(SIZE);
+    expect(chats.find((chat) => chat.id === "many_c0")).toMatchObject({ memberCount: 3, nextMeetupAt: expect.any(Number) });
+    expect(chats.find((chat) => chat.id === "many_c109")).toMatchObject({ memberCount: 2, nextMeetupAt: null });
+  });
+
+  it("lists that many blocked people", async () => {
+    expect(await busy.get("/safety/blocks")).toHaveLength(SIZE);
+  });
+
+  it("shows moderators reports naming that many people", async () => {
+    // 50 reports, the most the page shows, between 100 people, with messages from 10 more.
+    const evidence = `json_array(json_object('id', 'm' || i, 'senderId', 'many_u' || (100 + i % 10), 'body', 'hello', 'createdAt', 0))`;
+    d1(
+      `INSERT INTO reports (id, reporter_id, target_user_id, reason, created_at, evidence) WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 49) SELECT 'many_r' || i, 'many_u' || i, 'many_u' || (50 + i), 'spam', ${Date.now()} + i, ${evidence} FROM n`,
+    );
+    try {
+      const page = await adminPage("/admin/reports");
+      for (const i of [0, 49, 50, 99, 100, 109]) expect(page).toContain(`Many ${i}.`);
+    } finally {
+      d1("DELETE FROM reports WHERE id LIKE 'many_r%'");
+    }
+  });
+
+  it("deletes an account with that many chats and blocks", async () => {
+    // The people it blocked have deleted their accounts too, and nobody else blocks them, so their hashed emails go.
+    d1("UPDATE users SET status = 'deleted', email = 'blocked-' || id || '@deleted.invalid' WHERE id LIKE 'many_u%'");
+    await busy.delete("/me");
+    expect(await status(busy.get("/me"))).toBe(401);
+    expect(devDbCount("SELECT count(*) AS n FROM conversation_members WHERE user_id = ?", busy.id)).toBe(0);
+    expect(devDbCount("SELECT count(*) AS n FROM users WHERE id LIKE 'many_u%' AND email LIKE 'blocked-%'")).toBe(0);
+    const item = (await friend.get("/conversations")).find((row: any) => row.id === "many_c0");
+    expect(item.memberCount).toBe(2);
+    expect(item.lastMessagePreview ?? "").not.toContain("Busy Person");
+  }, 120_000);
+});
 
 describe("usage dashboard", () => {
   it("counts each person active once a day, with the app version, update and platform the app sends", async () => {

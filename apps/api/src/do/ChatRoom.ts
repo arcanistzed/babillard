@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { MESSAGE_PAGE_SIZE, sendMessageSchema, type ChatMessage, type Envelope, type ServerSocketEvent } from "@babillard/shared";
 import { and, eq, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
-import { getDb, schema } from "../db";
+import { anyLength, getDb, schema } from "../db";
 import { blockedWith, blockedWithAmong } from "../lib/blocks";
 import { counterStatement } from "../lib/metrics";
 import { newId } from "../lib/tokens";
@@ -300,7 +300,7 @@ export class ChatRoom extends DurableObject<Env> {
             db
               .update(schema.conversationMembers)
               .set({ unreadCount: sql`${schema.conversationMembers.unreadCount} + 1` })
-              .where(and(eq(schema.conversationMembers.conversationId, conversationId), skipped.length ? notInArray(schema.conversationMembers.userId, skipped) : undefined)),
+              .where(and(eq(schema.conversationMembers.conversationId, conversationId), skipped.length ? notInArray(schema.conversationMembers.userId, anyLength(skipped)) : undefined)),
           ]
         : []),
     ]));
